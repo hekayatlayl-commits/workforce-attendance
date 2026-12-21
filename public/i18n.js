@@ -3,6 +3,9 @@
    المفتاح في القاموس هو النص العربي، والقيمة هي الترجمة الإنجليزية. */
 /* قاموس الترجمة: المفتاح هو النص العربي، والقيمة هي الترجمة الإنجليزية */
 const EN = {
+ "فاتح": "Light",
+ "غامق": "Dark",
+ "تلقائي": "Auto",
  "الحضور": "Attendance",
  "التنبيهات دي بتوصل للمشرفين والأدمن اللي عندهم صلاحية عرض سجلات الجميع، مرة واحدة لكل موظف في اليوم.": "These alerts go to supervisors and admins who can view all records, once per employee per day.",
  "تنبيه لو الموظف لسه مسجّلش حضور": "Alert when an employee has not checked in",

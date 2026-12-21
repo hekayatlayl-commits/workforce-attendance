@@ -103,6 +103,7 @@ async function publicUser(u) {
     employee_code: u.employee_code, job_title: u.job_title,
     department: u.department, email: u.email, phone: u.phone, active: !!u.active,
     lang: u.lang || 'ar',
+    theme: u.theme || 'auto',
     must_change_password: !!u.must_change_password,
     is_primary: !!u.is_primary,
     prefs: {
@@ -757,6 +758,13 @@ app.post('/api/lang', requireAuth, async (req, res) => {
   await db.prepare('UPDATE users SET lang = ? WHERE id = ?').run(lang, req.user.id);
   req.user.lang = lang;
   res.json({ ok: true, lang });
+});
+
+app.post('/api/theme', requireAuth, async (req, res) => {
+  const theme = ['light', 'dark', 'auto'].includes(String(req.body?.theme)) ? String(req.body.theme) : 'auto';
+  await db.prepare('UPDATE users SET theme = ? WHERE id = ?').run(theme, req.user.id);
+  req.user.theme = theme;
+  res.json({ ok: true, theme });
 });
 
 app.get('/api/prefs', requireAuth, async (req, res) => {

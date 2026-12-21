@@ -382,6 +382,39 @@ function loadProfile() {
   $('#logoutBtn').onclick = logout;
 }
 
+/* ---------------- المظهر (فاتح / غامق / تلقائي) ---------------- */
+const THEME_KEY = 'wa_theme';
+
+function savedTheme() {
+  try {
+    const v = localStorage.getItem(THEME_KEY);
+    if (v === 'light' || v === 'dark' || v === 'auto') return v;
+  } catch (e) { /* ignore */ }
+  return 'auto';
+}
+
+function applyTheme(theme) {
+  const t = theme || savedTheme();
+  const dark = t === 'dark' || (t === 'auto' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', dark ? '#0b1413' : '#0f766e');
+  try { localStorage.setItem(THEME_KEY, t); } catch (e) { /* ignore */ }
+}
+
+function themeLabel(theme) {
+  if (theme === 'dark') return t("غامق");
+  if (theme === 'light') return t("فاتح");
+  return t("تلقائي");
+}
+
+if (window.matchMedia) {
+  const mq = window.matchMedia('(prefers-color-scheme: dark)');
+  const onChange = () => { if (savedTheme() === 'auto') applyTheme('auto'); };
+  if (mq.addEventListener) mq.addEventListener('change', onChange);
+  else if (mq.addListener) mq.addListener(onChange);
+}
+
 /* ---------------- admin ---------------- */
 function adminTabList() {
   const tabs = [];
@@ -905,6 +938,12 @@ function viewSettings() {
     <div class="card">
       <div class="card-title"><h2>${t("الإعدادات")}</h2><span class="sub">${esc(roleLabel(state.me.role))}</span></div>
       <div class="row-item">
+        <span class="t2">${t("المظهر")}</span>
+        <div class="seg">
+          ${['light', 'auto', 'dark'].map((v) => `<button class="btn btn-sm ${(state.me.theme || 'auto') === v ? 'btn-primary' : 'btn-outline'}" data-theme-opt="${v}">${themeLabel(v)}</button>`).join('')}
+        </div>
+      </div>
+      <div class="row-item">
         <span class="t2">${t("اللغة")}</span>
         <div style="display:flex;gap:6px">
           <button class="btn btn-sm ${lang === 'ar' ? 'btn-primary' : 'btn-outline'}" data-lang="ar">العربية</button>
@@ -948,6 +987,16 @@ async function loadSettings() {
       if (lang === I18N.getLang()) return;
       I18N.setLang(lang);
       try { await api('/api/lang', { method: 'POST', body: { lang } }); } catch (e) { /* ignore */ }
+      render();
+    };
+  });
+
+  document.querySelectorAll('[data-theme-opt]').forEach((b) => {
+    b.onclick = async () => {
+      const theme = b.dataset.themeOpt;
+      state.me.theme = theme;
+      applyTheme(theme);
+      try { await api('/api/theme', { method: 'POST', body: { theme } }); } catch (e) { /* ignore */ }
       render();
     };
   });
@@ -1368,6 +1417,7 @@ async function showApp(user) {
     applyStaticI18n();
   }
   state.me = user;
+  if (user.theme) applyTheme(user.theme);
   $('#authView').classList.add('hidden');
   $('#appView').classList.remove('hidden');
   state.me = user;
