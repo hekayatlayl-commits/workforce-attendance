@@ -347,7 +347,7 @@ app.post('/api/leaves', perms.requirePerm('leave.submit'), async (req, res) => {
   for (const a of admins) {
     await notify(a.id,
       'طلب إجازة جديد', `${req.user.name} قدّم طلب ${leaveType('ar', type)} من ${start} إلى ${end}.`,
-      'New leave request', `${req.user.name} submitted a ${leaveType('en', type)} request from ${start} to ${end}.`, 'requests');
+      'New leave request', `${req.user.name} submitted a leave request (${leaveType('en', type)}) from ${start} to ${end}.`, 'requests');
   }
   res.status(201).json({ ok: true });
 });

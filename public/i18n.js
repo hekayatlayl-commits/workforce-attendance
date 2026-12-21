@@ -271,6 +271,8 @@ function applyLang(lang) {
   document.documentElement.lang = current;
   document.documentElement.dir = dir();
   if (document.body) document.body.dir = dir();
+  const link = document.getElementById('manifestLink');
+  if (link) link.href = current === 'ar' ? '/manifest.ar.webmanifest' : '/manifest.en.webmanifest';
 }
 
 function setLang(lang, opts = {}) {
