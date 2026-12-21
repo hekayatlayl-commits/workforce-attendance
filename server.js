@@ -357,6 +357,29 @@ function geoFrom(body) {
   return { lat, lng, accuracy: Number.isFinite(accuracy) ? accuracy : null };
 }
 
+/** إشعار فوري لكل من عنده صلاحية عرض سجلات الجميع بأي تسجيل حضور أو انصراف */
+async function notifyPunch(user, kind, at, geo) {
+  const managers = await managerIds();
+  const hm = t.timeHM(new Date(at));
+  const place = geo ? `${geo.lat.toFixed(5)}, ${geo.lng.toFixed(5)}` : '—';
+  const mapLink = geo ? `https://www.google.com/maps?q=${geo.lat},${geo.lng}` : null;
+  for (const m of managers) {
+    if (m === user.id) continue;
+    await notify(m,
+      kind === 'in' ? 'تسجيل حضور' : 'تسجيل انصراف',
+      `${user.name} سجّل ${kind === 'in' ? 'حضور' : 'انصراف'} الساعة ${hm} — الموقع: ${place}`,
+      kind === 'in' ? 'Check-in' : 'Check-out',
+      `${user.name} checked ${kind === 'in' ? 'in' : 'out'} at ${hm} — location: ${place}`);
+  }
+  await audit.record({ user }, {
+    action: kind === 'in' ? 'attendance.check_in' : 'attendance.check_out',
+    targetType: 'user', targetId: user.id, targetName: user.name,
+    summaryAr: `${kind === 'in' ? 'سجّل حضور' : 'سجّل انصراف'} الساعة ${hm} — الموقع: ${place}`,
+    summaryEn: `Checked ${kind === 'in' ? 'in' : 'out'} at ${hm} — location: ${place}`,
+    details: { lat: geo ? geo.lat : null, lng: geo ? geo.lng : null, accuracy: geo ? geo.accuracy : null, map: mapLink },
+  });
+}
+
 app.post('/api/check-in', perms.requirePerm('attendance.check_in'), async (req, res) => {
   const geo = geoFrom(req.body);
   if (!geo) return res.status(400).json({ error: 'لازم نعرف مكانك وقت التسجيل. فعّل اللوكيشن واسمح للمتصفح.' });
@@ -371,6 +394,7 @@ app.post('/api/check-in', perms.requirePerm('attendance.check_in'), async (req, 
     await db.prepare(`INSERT INTO attendance (user_id, work_date, check_in_at, check_in_lat, check_in_lng, check_in_accuracy)
       VALUES (?,?,?,?,?,?)`).run(req.user.id, today, at, geo.lat, geo.lng, geo.accuracy);
   }
+  await notifyPunch(req.user, 'in', at, geo);
   const late = t.lateMinutes(at, WORK_START);
   if (late > 0) await notify(req.user.id,
     'تسجيل حضور متأخر', `سجّلت حضور ${t.timeHM(new Date(at))}، يعني متأخر ${late} دقيقة عن ${WORK_START}.`,
@@ -385,8 +409,10 @@ app.post('/api/check-out', perms.requirePerm('attendance.check_out'), async (req
   const existing = await getRecord(req.user.id, today);
   if (!existing || !existing.check_in_at) return res.status(409).json({ error: 'مسجّلتش حضور النهارده، فمينفعش تسجّل انصراف.' });
   if (existing.check_out_at) return res.status(409).json({ error: 'أنت مسجّل انصراف النهارده بالفعل.' });
+  const at = nowIso();
   await db.prepare(`UPDATE attendance SET check_out_at=?, check_out_lat=?, check_out_lng=?, check_out_accuracy=? WHERE id=?`)
-    .run(nowIso(), geo.lat, geo.lng, geo.accuracy, existing.id);
+    .run(at, geo.lat, geo.lng, geo.accuracy, existing.id);
+  await notifyPunch(req.user, 'out', at, geo);
   res.json({ record: recordView(await getRecord(req.user.id, today)) });
 });
 
