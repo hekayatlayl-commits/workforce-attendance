@@ -1,19 +1,27 @@
 'use strict';
-const fs = require('fs');
-const path = require('path');
-const Database = require('better-sqlite3');
+// طبقة التخزين: Postgres مستضاف (Neon) بدل ملف SQLite المحلي،
+// عشان البيانات تعيش حتى لو السيرفر عمل Restart أو نشر جديد.
+const { Pool } = require('pg');
 
-const DATA_DIR = process.env.DATA_DIR || path.join(__dirname, '..', 'data');
-fs.mkdirSync(DATA_DIR, { recursive: true });
-const DB_FILE = path.join(DATA_DIR, 'attendance.db');
+const connectionString = process.env.DATABASE_URL || '';
+if (!connectionString) {
+  console.error('لازم تحدد DATABASE_URL (connection string بتاع Postgres) في متغيرات البيئة.');
+  process.exit(1);
+}
 
-const db = new Database(DB_FILE);
-db.pragma('journal_mode = WAL');
-db.pragma('foreign_keys = ON');
+const pool = new Pool({
+  connectionString,
+  max: Number(process.env.PG_POOL_MAX || 5),
+  idleTimeoutMillis: 30000,
+  connectionTimeoutMillis: 15000,
+  ssl: process.env.PGSSL === 'off' ? false : undefined,
+});
 
-db.exec(`
+pool.on('error', (err) => console.error('pg pool error:', err.message));
+
+const SCHEMA = `
 CREATE TABLE IF NOT EXISTS users (
-  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  id            SERIAL PRIMARY KEY,
   name          TEXT    NOT NULL,
   username      TEXT    NOT NULL UNIQUE,
   password_hash TEXT    NOT NULL,
@@ -35,24 +43,24 @@ CREATE TABLE IF NOT EXISTS sessions (
 );
 
 CREATE TABLE IF NOT EXISTS attendance (
-  id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+  id                 SERIAL PRIMARY KEY,
   user_id            INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   work_date          TEXT    NOT NULL,
   check_in_at        TEXT,
-  check_in_lat       REAL,
-  check_in_lng       REAL,
-  check_in_accuracy  REAL,
+  check_in_lat       DOUBLE PRECISION,
+  check_in_lng       DOUBLE PRECISION,
+  check_in_accuracy  DOUBLE PRECISION,
   check_out_at       TEXT,
-  check_out_lat      REAL,
-  check_out_lng      REAL,
-  check_out_accuracy REAL,
+  check_out_lat      DOUBLE PRECISION,
+  check_out_lng      DOUBLE PRECISION,
+  check_out_accuracy DOUBLE PRECISION,
   overtime_approved  INTEGER NOT NULL DEFAULT 0,
   note               TEXT,
   UNIQUE (user_id, work_date)
 );
 
 CREATE TABLE IF NOT EXISTS leave_requests (
-  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  id          SERIAL PRIMARY KEY,
   user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   type        TEXT    NOT NULL,
   start_date  TEXT    NOT NULL,
@@ -66,7 +74,7 @@ CREATE TABLE IF NOT EXISTS leave_requests (
 );
 
 CREATE TABLE IF NOT EXISTS correction_requests (
-  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  id             SERIAL PRIMARY KEY,
   user_id        INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   work_date      TEXT    NOT NULL,
   check_in_time  TEXT,
@@ -80,7 +88,7 @@ CREATE TABLE IF NOT EXISTS correction_requests (
 );
 
 CREATE TABLE IF NOT EXISTS notifications (
-  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  id         SERIAL PRIMARY KEY,
   user_id    INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   title      TEXT    NOT NULL,
   body       TEXT,
@@ -88,9 +96,6 @@ CREATE TABLE IF NOT EXISTS notifications (
   created_at TEXT    NOT NULL
 );
 
-CREATE INDEX IF NOT EXISTS idx_attendance_user_date ON attendance (user_id, work_date);
-CREATE INDEX IF NOT EXISTS idx_leave_user ON leave_requests (user_id, status);
-CREATE INDEX IF NOT EXISTS idx_correction_user ON correction_requests (user_id, status);
 CREATE TABLE IF NOT EXISTS permissions (
   key         TEXT PRIMARY KEY,
   label       TEXT NOT NULL,
@@ -106,8 +111,111 @@ CREATE TABLE IF NOT EXISTS user_permissions (
   PRIMARY KEY (user_id, permission_key)
 );
 
+CREATE INDEX IF NOT EXISTS idx_attendance_user_date ON attendance (user_id, work_date);
+CREATE INDEX IF NOT EXISTS idx_leave_user ON leave_requests (user_id, status);
+CREATE INDEX IF NOT EXISTS idx_correction_user ON correction_requests (user_id, status);
 CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications (user_id, read_at);
 CREATE INDEX IF NOT EXISTS idx_user_permissions_user ON user_permissions (user_id);
-`);
 
-module.exports = { db, DB_FILE, DATA_DIR };
+CREATE TABLE IF NOT EXISTS settings (
+  key   TEXT PRIMARY KEY,
+  value TEXT
+);
+
+CREATE TABLE IF NOT EXISTS work_areas (
+  user_id    INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  lat        DOUBLE PRECISION NOT NULL,
+  lng        DOUBLE PRECISION NOT NULL,
+  radius_m   INTEGER NOT NULL DEFAULT 100,
+  updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS location_pings (
+  id            SERIAL PRIMARY KEY,
+  attendance_id INTEGER NOT NULL REFERENCES attendance(id) ON DELETE CASCADE,
+  user_id       INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  lat           DOUBLE PRECISION NOT NULL,
+  lng           DOUBLE PRECISION NOT NULL,
+  accuracy      DOUBLE PRECISION,
+  distance_m    DOUBLE PRECISION,
+  in_range      INTEGER,
+  recorded_at   TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_location_pings_attendance ON location_pings (attendance_id, recorded_at);
+CREATE INDEX IF NOT EXISTS idx_location_pings_user ON location_pings (user_id, recorded_at);
+
+ALTER TABLE attendance ADD COLUMN IF NOT EXISTS geofence_out_since TEXT;
+ALTER TABLE attendance ADD COLUMN IF NOT EXISTS geofence_out_count INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE attendance ADD COLUMN IF NOT EXISTS geofence_alerted_at TEXT;
+`;
+
+const ID_TABLES = ['users', 'attendance', 'leave_requests', 'correction_requests', 'notifications'];
+
+/** تحويل علامات الاستفهام ? لصيغة Postgres ($1, $2 ...) */
+function positional(sql) {
+  let out = '';
+  let n = 0;
+  let inString = false;
+  for (let i = 0; i < sql.length; i += 1) {
+    const ch = sql[i];
+    if (ch === "'") { inString = !inString; out += ch; continue; }
+    if (!inString && ch === '?') { n += 1; out += `$${n}`; continue; }
+    out += ch;
+  }
+  return { text: out, count: n };
+}
+
+/** تحويل المعاملات المسماة @name لصيغة Postgres */
+function named(sql, obj) {
+  const values = [];
+  const text = sql.replace(/@([a-zA-Z_][a-zA-Z0-9_]*)/g, (_, name) => {
+    values.push(obj[name] === undefined ? null : obj[name]);
+    return `$${values.length}`;
+  });
+  return { text, values };
+}
+
+function prepare(sql) {
+  return {
+    async get(...args) {
+      const { text, values } = build(sql, args);
+      const res = await pool.query(text, values);
+      return res.rows[0];
+    },
+    async all(...args) {
+      const { text, values } = build(sql, args);
+      const res = await pool.query(text, values);
+      return res.rows;
+    },
+    async run(...args) {
+      let { text, values } = build(sql, args);
+      const insert = /^\s*insert\s+into\s+([a-z_]+)/i.exec(sql);
+      const wantId = insert && ID_TABLES.includes(insert[1].toLowerCase()) && !/returning/i.test(sql);
+      if (wantId) text += ' RETURNING id';
+      const res = await pool.query(text, values);
+      return { changes: res.rowCount, lastInsertRowid: wantId && res.rows[0] ? res.rows[0].id : undefined };
+    },
+  };
+}
+
+function build(sql, args) {
+  if (args.length === 1 && args[0] && typeof args[0] === 'object' && !Array.isArray(args[0]) && sql.includes('@')) {
+    return named(sql, args[0]);
+  }
+  const { text, count } = positional(sql);
+  const values = args.slice(0, count === 0 ? args.length : count);
+  return { text, values };
+}
+
+/** تنفيذ أكتر من جملة مرة واحدة (بيستخدم لإنشاء الجداول) */
+async function exec(sql) {
+  await pool.query(sql);
+}
+
+/** إنشاء الجداول لو مش موجودة */
+async function init() {
+  await exec(SCHEMA);
+}
+
+module.exports = { db: { prepare, exec }, init, pool };

@@ -1,7 +1,7 @@
 'use strict';
 const path = require('path');
 const express = require('express');
-const { db } = require('./src/db');
+const { db, init } = require('./src/db');
 const { hashPassword, verifyPassword, newToken } = require('./src/auth');
 const t = require('./src/time');
 const { seed } = require('./src/seed');
@@ -13,13 +13,34 @@ const STANDARD_MIN = Number(process.env.STANDARD_HOURS || 8) * 60;
 const SESSION_DAYS = 30;
 const COOKIE = 'wa_session';
 
-perms.ensureCatalog();
-seed();
+async function bootstrap() {
+  await init();
+  await perms.ensureCatalog();
+  await seed();
+  await backfillPermissions();
+}
+
+// أي مفتاح صلاحية جديد يتضاف للكتالوج بيتوزع على الحسابات اللي معاها الصلاحية الأم
+async function backfillPermissions() {
+  const pairs = [['attendance.location_track', 'attendance.check_in'], ['admin.location.manage', 'admin.records.view_all']];
+  for (const [newKey, parentKey] of pairs) {
+    await db.prepare(`INSERT INTO user_permissions (user_id, permission_key, granted_by, granted_at)
+      SELECT user_id, ?, NULL, ? FROM user_permissions WHERE permission_key = ?
+      ON CONFLICT (user_id, permission_key) DO NOTHING`).run(newKey, new Date().toISOString(), parentKey);
+  }
+}
 
 const app = express();
 app.disable('x-powered-by');
 app.use(express.json({ limit: '200kb' }));
 app.use(express.static(path.join(__dirname, 'public'), { index: 'index.html' }));
+
+// بعد التحويل لـ Postgres كل الهاندلرز بقت async، والغلاف ده بيمسك أي خطأ ويبعته لميدلوير الأخطاء
+const wrap = (fn) => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+for (const method of ['get', 'post', 'patch', 'put', 'delete']) {
+  const original = app[method].bind(app);
+  app[method] = (routePath, ...handlers) => original(routePath, ...handlers.map((h) => wrap(h)));
+}
 
 // ---------- helpers ----------
 const nowIso = () => new Date().toISOString();
@@ -36,24 +57,26 @@ function parseCookies(req) {
   return out;
 }
 
-function publicUser(u) {
+async function publicUser(u) {
   return {
     id: u.id, name: u.name, username: u.username, role: u.role,
     employee_code: u.employee_code, job_title: u.job_title,
     department: u.department, email: u.email, phone: u.phone, active: !!u.active,
-    permissions: perms.listFor(u.id),
+    permissions: await perms.listFor(u.id),
   };
 }
 
-app.use((req, res, next) => {
+app.use(async (req, res, next) => {
+  try {
   const token = parseCookies(req)[COOKIE];
   req.user = null;
   if (token) {
-    const row = db.prepare(`SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id
+    const row = await db.prepare(`SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id
       WHERE s.token = ? AND s.expires_at > ?`).get(token, nowIso());
     if (row && row.active) req.user = row;
   }
   next();
+  } catch (e) { next(e); }
 });
 
 function requireAuth(req, res, next) {
@@ -61,8 +84,8 @@ function requireAuth(req, res, next) {
   next();
 }
 
-function notify(userId, title, body) {
-  db.prepare('INSERT INTO notifications (user_id, title, body, created_at) VALUES (?,?,?,?)')
+async function notify(userId, title, body) {
+  await db.prepare('INSERT INTO notifications (user_id, title, body, created_at) VALUES (?,?,?,?)')
     .run(userId, title, body || null, nowIso());
 }
 
@@ -73,8 +96,8 @@ const LEAVE_TYPES = {
   emergency: 'إجازة طارئة',
 };
 
-function getRecord(userId, workDate) {
-  return db.prepare('SELECT * FROM attendance WHERE user_id = ? AND work_date = ?').get(userId, workDate);
+async function getRecord(userId, workDate) {
+  return await db.prepare('SELECT * FROM attendance WHERE user_id = ? AND work_date = ?').get(userId, workDate);
 }
 
 function recordView(r) {
@@ -92,8 +115,8 @@ function recordView(r) {
   };
 }
 
-function approvedLeaveDays(userId, month) {
-  const rows = db.prepare(`SELECT start_date, end_date FROM leave_requests
+async function approvedLeaveDays(userId, month) {
+  const rows = await db.prepare(`SELECT start_date, end_date FROM leave_requests
     WHERE user_id = ? AND status = 'approved' AND start_date <= ? AND end_date >= ?`)
     .all(userId, `${month}-31`, `${month}-01`);
   const set = new Set();
@@ -109,13 +132,13 @@ function approvedLeaveDays(userId, month) {
   return set;
 }
 
-function monthSummary(userId, month) {
-  const rows = db.prepare('SELECT * FROM attendance WHERE user_id = ? AND work_date LIKE ?').all(userId, `${month}-%`);
-  const user = db.prepare('SELECT created_at FROM users WHERE id = ?').get(userId);
+async function monthSummary(userId, month) {
+  const rows = await db.prepare('SELECT * FROM attendance WHERE user_id = ? AND work_date LIKE ?').all(userId, `${month}-%`);
+  const user = await db.prepare('SELECT created_at FROM users WHERE id = ?').get(userId);
   const joined = user ? t.dayKey(new Date(user.created_at)) : `${month}-01`;
   const today = t.dayKey();
   const presentDates = new Set(rows.filter((r) => r.check_in_at).map((r) => r.work_date));
-  const leaveSet = approvedLeaveDays(userId, month);
+  const leaveSet = await approvedLeaveDays(userId, month);
 
   let netMin = 0;
   let otMin = 0;
@@ -164,14 +187,14 @@ function noteFailedAttempt(key) {
   loginAttempts.set(key, row);
 }
 
-app.post('/api/login', (req, res) => {
+app.post('/api/login', async (req, res) => {
   const username = String(req.body?.username || '').trim().toLowerCase();
   const password = String(req.body?.password || '');
   if (!username || !password) return res.status(400).json({ error: 'اكتب اسم المستخدم وكلمة المرور.' });
   const key = `${req.ip}|${username}`;
   if (tooManyAttempts(key)) return res.status(429).json({ error: 'محاولات كتير غلط. استنى ١٠ دقايق وجرّب تاني.' });
 
-  const user = db.prepare('SELECT * FROM users WHERE lower(username) = ?').get(username);
+  const user = await db.prepare('SELECT * FROM users WHERE lower(username) = ?').get(username);
   if (!user || !user.active || !verifyPassword(password, user.password_hash)) {
     noteFailedAttempt(key);
     return res.status(401).json({ error: 'اسم المستخدم أو كلمة المرور غلط.' });
@@ -179,42 +202,42 @@ app.post('/api/login', (req, res) => {
   loginAttempts.delete(key);
   const token = newToken();
   const expires = new Date(Date.now() + SESSION_DAYS * 864e5).toISOString();
-  db.prepare('INSERT INTO sessions (token, user_id, created_at, expires_at) VALUES (?,?,?,?)')
+  await db.prepare('INSERT INTO sessions (token, user_id, created_at, expires_at) VALUES (?,?,?,?)')
     .run(token, user.id, nowIso(), expires);
-  db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(nowIso());
+  await db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(nowIso());
   res.cookie(COOKIE, token, {
     httpOnly: true, sameSite: 'lax', secure: req.secure,
     maxAge: SESSION_DAYS * 864e5, path: '/',
   });
-  res.json({ user: publicUser(user) });
+  res.json({ user: await publicUser(user) });
 });
 
-app.post('/api/logout', (req, res) => {
+app.post('/api/logout', async (req, res) => {
   const token = parseCookies(req)[COOKIE];
-  if (token) db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
+  if (token) await db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
   res.clearCookie(COOKIE, { path: '/' });
   res.json({ ok: true });
 });
 
-app.get('/api/me', requireAuth, (req, res) => {
-  res.json({ user: publicUser(req.user), server_time: nowIso() });
+app.get('/api/me', requireAuth, async (req, res) => {
+  res.json({ user: await publicUser(req.user), server_time: nowIso() });
 });
 
-app.post('/api/change-password', requireAuth, (req, res) => {
+app.post('/api/change-password', requireAuth, async (req, res) => {
   const current = String(req.body?.current_password || '');
   const next = String(req.body?.new_password || '');
   if (!verifyPassword(current, req.user.password_hash)) return res.status(400).json({ error: 'كلمة المرور الحالية غلط.' });
   if (next.length < 8) return res.status(400).json({ error: 'كلمة المرور الجديدة لازم ٨ حروف على الأقل.' });
-  db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(next), req.user.id);
-  db.prepare('DELETE FROM sessions WHERE user_id = ? AND token <> ?').run(req.user.id, parseCookies(req)[COOKIE] || '');
+  await db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(next), req.user.id);
+  await db.prepare('DELETE FROM sessions WHERE user_id = ? AND token <> ?').run(req.user.id, parseCookies(req)[COOKIE] || '');
   res.json({ ok: true });
 });
 
 // ---------- attendance (employee) ----------
-app.get('/api/today', requireAuth, (req, res) => {
+app.get('/api/today', requireAuth, async (req, res) => {
   const today = t.dayKey();
-  const record = getRecord(req.user.id, today);
-  const leave = db.prepare(`SELECT * FROM leave_requests WHERE user_id = ? AND status = 'approved'
+  const record = await getRecord(req.user.id, today);
+  const leave = await db.prepare(`SELECT * FROM leave_requests WHERE user_id = ? AND status = 'approved'
     AND start_date <= ? AND end_date >= ?`).get(req.user.id, today, today);
   res.json({
     today,
@@ -223,8 +246,8 @@ app.get('/api/today', requireAuth, (req, res) => {
     standard_hours: STANDARD_MIN / 60,
     record: recordView(record),
     on_leave: leave ? LEAVE_TYPES[leave.type] || leave.type : null,
-    can_check_in: (!record || !record.check_in_at) && perms.has(req.user.id, 'attendance.check_in'),
-    can_check_out: !!(record && record.check_in_at && !record.check_out_at) && perms.has(req.user.id, 'attendance.check_out'),
+    can_check_in: (!record || !record.check_in_at) && await perms.has(req.user.id, 'attendance.check_in'),
+    can_check_out: !!(record && record.check_in_at && !record.check_out_at) && await perms.has(req.user.id, 'attendance.check_out'),
   });
 });
 
@@ -236,51 +259,51 @@ function geoFrom(body) {
   return { lat, lng, accuracy: Number.isFinite(accuracy) ? accuracy : null };
 }
 
-app.post('/api/check-in', perms.requirePerm('attendance.check_in'), (req, res) => {
+app.post('/api/check-in', perms.requirePerm('attendance.check_in'), async (req, res) => {
   const geo = geoFrom(req.body);
   if (!geo) return res.status(400).json({ error: 'لازم نعرف مكانك وقت التسجيل. فعّل اللوكيشن واسمح للمتصفح.' });
   const today = t.dayKey();
-  const existing = getRecord(req.user.id, today);
+  const existing = await getRecord(req.user.id, today);
   if (existing && existing.check_in_at) return res.status(409).json({ error: 'أنت مسجّل حضور النهارده بالفعل.' });
   const at = nowIso();
   if (existing) {
-    db.prepare(`UPDATE attendance SET check_in_at=?, check_in_lat=?, check_in_lng=?, check_in_accuracy=? WHERE id=?`)
+    await db.prepare(`UPDATE attendance SET check_in_at=?, check_in_lat=?, check_in_lng=?, check_in_accuracy=? WHERE id=?`)
       .run(at, geo.lat, geo.lng, geo.accuracy, existing.id);
   } else {
-    db.prepare(`INSERT INTO attendance (user_id, work_date, check_in_at, check_in_lat, check_in_lng, check_in_accuracy)
+    await db.prepare(`INSERT INTO attendance (user_id, work_date, check_in_at, check_in_lat, check_in_lng, check_in_accuracy)
       VALUES (?,?,?,?,?,?)`).run(req.user.id, today, at, geo.lat, geo.lng, geo.accuracy);
   }
   const late = t.lateMinutes(at, WORK_START);
-  if (late > 0) notify(req.user.id, 'تسجيل حضور متأخر', `سجّلت حضور ${t.timeHM(new Date(at))}، يعني متأخر ${late} دقيقة عن ${WORK_START}.`);
-  res.json({ record: recordView(getRecord(req.user.id, today)), late_minutes: late });
+  if (late > 0) await notify(req.user.id, 'تسجيل حضور متأخر', `سجّلت حضور ${t.timeHM(new Date(at))}، يعني متأخر ${late} دقيقة عن ${WORK_START}.`);
+  res.json({ record: recordView(await getRecord(req.user.id, today)), late_minutes: late });
 });
 
-app.post('/api/check-out', perms.requirePerm('attendance.check_out'), (req, res) => {
+app.post('/api/check-out', perms.requirePerm('attendance.check_out'), async (req, res) => {
   const geo = geoFrom(req.body);
   if (!geo) return res.status(400).json({ error: 'لازم نعرف مكانك وقت التسجيل. فعّل اللوكيشن واسمح للمتصفح.' });
   const today = t.dayKey();
-  const existing = getRecord(req.user.id, today);
+  const existing = await getRecord(req.user.id, today);
   if (!existing || !existing.check_in_at) return res.status(409).json({ error: 'مسجّلتش حضور النهارده، فمينفعش تسجّل انصراف.' });
   if (existing.check_out_at) return res.status(409).json({ error: 'أنت مسجّل انصراف النهارده بالفعل.' });
-  db.prepare(`UPDATE attendance SET check_out_at=?, check_out_lat=?, check_out_lng=?, check_out_accuracy=? WHERE id=?`)
+  await db.prepare(`UPDATE attendance SET check_out_at=?, check_out_lat=?, check_out_lng=?, check_out_accuracy=? WHERE id=?`)
     .run(nowIso(), geo.lat, geo.lng, geo.accuracy, existing.id);
-  res.json({ record: recordView(getRecord(req.user.id, today)) });
+  res.json({ record: recordView(await getRecord(req.user.id, today)) });
 });
 
-app.get('/api/history', perms.requirePerm('attendance.history_own'), (req, res) => {
+app.get('/api/history', perms.requirePerm('attendance.history_own'), async (req, res) => {
   const month = /^\d{4}-\d{2}$/.test(String(req.query.month || '')) ? req.query.month : t.monthKey();
-  const rows = db.prepare('SELECT * FROM attendance WHERE user_id = ? AND work_date LIKE ? ORDER BY work_date DESC')
+  const rows = await db.prepare('SELECT * FROM attendance WHERE user_id = ? AND work_date LIKE ? ORDER BY work_date DESC')
     .all(req.user.id, `${month}-%`);
-  res.json({ month, rows: rows.map(recordView), summary: monthSummary(req.user.id, month) });
+  res.json({ month, rows: rows.map(recordView), summary: await monthSummary(req.user.id, month) });
 });
 
 // ---------- requests (employee) ----------
-app.get('/api/leaves', requireAuth, (req, res) => {
-  const rows = db.prepare('SELECT * FROM leave_requests WHERE user_id = ? ORDER BY created_at DESC').all(req.user.id);
+app.get('/api/leaves', requireAuth, async (req, res) => {
+  const rows = await db.prepare('SELECT * FROM leave_requests WHERE user_id = ? ORDER BY created_at DESC').all(req.user.id);
   res.json({ rows: rows.map((r) => ({ ...r, type_label: LEAVE_TYPES[r.type] || r.type })) });
 });
 
-app.post('/api/leaves', perms.requirePerm('leave.submit'), (req, res) => {
+app.post('/api/leaves', perms.requirePerm('leave.submit'), async (req, res) => {
   const type = String(req.body?.type || '');
   const start = String(req.body?.start_date || '');
   const end = String(req.body?.end_date || '');
@@ -289,19 +312,19 @@ app.post('/api/leaves', perms.requirePerm('leave.submit'), (req, res) => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(start) || !/^\d{4}-\d{2}-\d{2}$/.test(end)) return res.status(400).json({ error: 'التواريخ مش مظبوطة.' });
   if (end < start) return res.status(400).json({ error: 'تاريخ النهاية لازم يكون بعد البداية.' });
   if (reason.length < 3) return res.status(400).json({ error: 'اكتب سبب الإجازة.' });
-  db.prepare(`INSERT INTO leave_requests (user_id, type, start_date, end_date, reason, status, created_at)
+  await db.prepare(`INSERT INTO leave_requests (user_id, type, start_date, end_date, reason, status, created_at)
     VALUES (?,?,?,?,?, 'pending', ?)`).run(req.user.id, type, start, end, reason, nowIso());
-  const admins = db.prepare("SELECT id FROM users WHERE role = 'admin' AND active = 1").all();
-  for (const a of admins) notify(a.id, 'طلب إجازة جديد', `${req.user.name} قدّم طلب ${LEAVE_TYPES[type]} من ${start} إلى ${end}.`);
+  const admins = await db.prepare("SELECT id FROM users WHERE role = 'admin' AND active = 1").all();
+  for (const a of admins) await notify(a.id, 'طلب إجازة جديد', `${req.user.name} قدّم طلب ${LEAVE_TYPES[type]} من ${start} إلى ${end}.`);
   res.status(201).json({ ok: true });
 });
 
-app.get('/api/corrections', requireAuth, (req, res) => {
-  const rows = db.prepare('SELECT * FROM correction_requests WHERE user_id = ? ORDER BY created_at DESC').all(req.user.id);
+app.get('/api/corrections', requireAuth, async (req, res) => {
+  const rows = await db.prepare('SELECT * FROM correction_requests WHERE user_id = ? ORDER BY created_at DESC').all(req.user.id);
   res.json({ rows });
 });
 
-app.post('/api/corrections', perms.requirePerm('correction.submit'), (req, res) => {
+app.post('/api/corrections', perms.requirePerm('correction.submit'), async (req, res) => {
   const workDate = String(req.body?.work_date || '');
   const inTime = req.body?.check_in_time ? String(req.body.check_in_time) : null;
   const outTime = req.body?.check_out_time ? String(req.body.check_out_time) : null;
@@ -312,57 +335,57 @@ app.post('/api/corrections', perms.requirePerm('correction.submit'), (req, res) 
   if (!okTime(inTime) || !okTime(outTime)) return res.status(400).json({ error: 'الوقت لازم يكون بصيغة HH:MM.' });
   if (!inTime && !outTime) return res.status(400).json({ error: 'اكتب وقت الحضور أو الانصراف على الأقل.' });
   if (reason.length < 3) return res.status(400).json({ error: 'اكتب سبب التصحيح.' });
-  db.prepare(`INSERT INTO correction_requests (user_id, work_date, check_in_time, check_out_time, reason, status, created_at)
+  await db.prepare(`INSERT INTO correction_requests (user_id, work_date, check_in_time, check_out_time, reason, status, created_at)
     VALUES (?,?,?,?,?, 'pending', ?)`).run(req.user.id, workDate, inTime, outTime, reason, nowIso());
-  const admins = db.prepare("SELECT id FROM users WHERE role = 'admin' AND active = 1").all();
-  for (const a of admins) notify(a.id, 'طلب تصحيح جديد', `${req.user.name} طلب تصحيح سجل يوم ${workDate}.`);
+  const admins = await db.prepare("SELECT id FROM users WHERE role = 'admin' AND active = 1").all();
+  for (const a of admins) await notify(a.id, 'طلب تصحيح جديد', `${req.user.name} طلب تصحيح سجل يوم ${workDate}.`);
   res.status(201).json({ ok: true });
 });
 
 // ---------- notifications ----------
-app.get('/api/notifications', requireAuth, (req, res) => {
-  const rows = db.prepare('SELECT * FROM notifications WHERE user_id = ? ORDER BY created_at DESC LIMIT 60').all(req.user.id);
+app.get('/api/notifications', requireAuth, async (req, res) => {
+  const rows = await db.prepare('SELECT * FROM notifications WHERE user_id = ? ORDER BY created_at DESC LIMIT 60').all(req.user.id);
   res.json({
     rows: rows.map((r) => ({ ...r, is_read: !!r.read_at })),
     unread: rows.filter((r) => !r.read_at).length,
   });
 });
 
-app.post('/api/notifications/read', requireAuth, (req, res) => {
-  db.prepare('UPDATE notifications SET read_at = ? WHERE user_id = ? AND read_at IS NULL').run(nowIso(), req.user.id);
+app.post('/api/notifications/read', requireAuth, async (req, res) => {
+  await db.prepare('UPDATE notifications SET read_at = ? WHERE user_id = ? AND read_at IS NULL').run(nowIso(), req.user.id);
   res.json({ ok: true });
 });
 
 // ---------- admin ----------
-app.get('/api/admin/employees', perms.requireAnyPerm(['admin.employees.manage', 'admin.records.view_all', 'admin.permissions.manage', 'admin.requests.review']), (req, res) => {
-  const rows = db.prepare(`SELECT * FROM users ORDER BY role DESC, name`).all();
+app.get('/api/admin/employees', perms.requireAnyPerm(['admin.employees.manage', 'admin.records.view_all', 'admin.permissions.manage', 'admin.requests.review']), async (req, res) => {
+  const rows = await db.prepare(`SELECT * FROM users ORDER BY role DESC, name`).all();
   const today = t.dayKey();
   res.json({
-    rows: rows.map((u) => {
-      const rec = getRecord(u.id, today);
+    rows: await Promise.all(rows.map(async (u) => {
+      const rec = await getRecord(u.id, today);
       return {
-        ...publicUser(u),
+        ...(await publicUser(u)),
         created_at: u.created_at,
         today_status: rec && rec.check_in_at ? (rec.check_out_at ? 'present' : 'open') : 'absent',
-        month_summary: monthSummary(u.id, t.monthKey()),
+        month_summary: await monthSummary(u.id, t.monthKey()),
       };
-    }),
+    })),
   });
 });
 
-app.post('/api/admin/employees', perms.requirePerm('admin.employees.manage'), (req, res) => {
+app.post('/api/admin/employees', perms.requirePerm('admin.employees.manage'), async (req, res) => {
   const name = String(req.body?.name || '').trim();
   const username = String(req.body?.username || '').trim().toLowerCase();
   const password = String(req.body?.password || '');
   if (name.length < 3) return res.status(400).json({ error: 'اكتب اسم الموظف.' });
   if (!/^[a-z0-9._-]{3,32}$/.test(username)) return res.status(400).json({ error: 'اسم المستخدم حروف إنجليزي وأرقام بس، ٣ حروف على الأقل.' });
   if (password.length < 8) return res.status(400).json({ error: 'كلمة المرور لازم ٨ حروف على الأقل.' });
-  if (db.prepare('SELECT id FROM users WHERE lower(username) = ?').get(username)) {
+  if (await db.prepare('SELECT id FROM users WHERE lower(username) = ?').get(username)) {
     return res.status(409).json({ error: 'اسم المستخدم ده موجود بالفعل.' });
   }
   // مفيش تسجيل ذاتي في التطبيق خالص: الحسابات بتتعمل من شاشة الإدارة بس.
   const role = ['admin', 'supervisor', 'employee'].includes(req.body?.role) ? req.body.role : 'employee';
-  const info = db.prepare(`INSERT INTO users (name, username, password_hash, role, employee_code, job_title, department, email, phone, active, created_at)
+  const info = await db.prepare(`INSERT INTO users (name, username, password_hash, role, employee_code, job_title, department, email, phone, active, created_at)
     VALUES (?,?,?,?,?,?,?,?,?, 1, ?)`).run(
     name, username, hashPassword(password), role,
     String(req.body?.employee_code || '').trim() || null,
@@ -374,99 +397,99 @@ app.post('/api/admin/employees', perms.requirePerm('admin.employees.manage'), (r
   );
   const newId = Number(info.lastInsertRowid);
   if (Array.isArray(req.body?.permissions)) {
-    for (const key of req.body.permissions) if (perms.KEYS.includes(key)) perms.grant(newId, key, req.user.id);
+    for (const key of req.body.permissions) if (perms.KEYS.includes(key)) await perms.grant(newId, key, req.user.id);
   } else {
-    perms.grantDefaults(newId, role);
+    await perms.grantDefaults(newId, role);
   }
-  notify(newId, 'أهلاً بيك في التطبيق', 'تم إنشاء حسابك. سجّل حضورك أول ما توصل.');
+  await notify(newId, 'أهلاً بيك في التطبيق', 'تم إنشاء حسابك. سجّل حضورك أول ما توصل.');
   res.status(201).json({ id: Number(info.lastInsertRowid) });
 });
 
-app.patch('/api/admin/employees/:id', perms.requirePerm('admin.employees.manage'), (req, res) => {
+app.patch('/api/admin/employees/:id', perms.requirePerm('admin.employees.manage'), async (req, res) => {
   const id = Number(req.params.id);
-  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
+  const user = await db.prepare('SELECT * FROM users WHERE id = ?').get(id);
   if (!user) return res.status(404).json({ error: 'الحساب مش موجود.' });
 
   if (req.body?.role && req.body.role !== user.role) {
     if (!['admin', 'supervisor', 'employee'].includes(req.body.role)) return res.status(400).json({ error: 'الدور غير معروف.' });
     if (user.id === req.user.id) return res.status(400).json({ error: 'مينفعش تغيّر لافتة دور حسابك إنت.' });
-    db.prepare('UPDATE users SET role = ? WHERE id = ?').run(req.body.role, id);
-    notify(id, 'تم تحديث دورك', 'الدور الجديد بيظهر في الملف الشخصي.');
+    await db.prepare('UPDATE users SET role = ? WHERE id = ?').run(req.body.role, id);
+    await notify(id, 'تم تحديث دورك', 'الدور الجديد بيظهر في الملف الشخصي.');
   }
 
   if (typeof req.body?.active === 'boolean') {
     if (!req.body.active) {
       if (user.id === req.user.id) return res.status(400).json({ error: 'مينفعش توقف حسابك إنت.' });
-      const last = db.prepare(`SELECT COUNT(*) AS c FROM user_permissions up JOIN users u ON u.id = up.user_id
+      const last = await db.prepare(`SELECT COUNT(*) AS c FROM user_permissions up JOIN users u ON u.id = up.user_id
         WHERE up.permission_key = 'admin.permissions.manage' AND u.active = 1 AND up.user_id <> ?`).get(id).c;
-      if (last === 0 && perms.has(id, 'admin.permissions.manage')) {
+      if (last === 0 && await perms.has(id, 'admin.permissions.manage')) {
         return res.status(400).json({ error: 'الحساب ده آخر واحد عنده صلاحية إدارة الصلاحيات.' });
       }
     }
-    db.prepare('UPDATE users SET active = ? WHERE id = ?').run(req.body.active ? 1 : 0, id);
-    if (!req.body.active) db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
+    await db.prepare('UPDATE users SET active = ? WHERE id = ?').run(req.body.active ? 1 : 0, id);
+    if (!req.body.active) await db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
   }
 
   if (req.body?.password) {
     if (String(req.body.password).length < 8) return res.status(400).json({ error: 'كلمة المرور لازم ٨ حروف على الأقل.' });
-    db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(req.body.password), id);
-    db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
+    await db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(req.body.password), id);
+    await db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
   }
 
   for (const f of ['name', 'job_title', 'department', 'email', 'phone', 'employee_code']) {
     if (typeof req.body?.[f] === 'string') {
-      db.prepare(`UPDATE users SET ${f} = ? WHERE id = ?`).run(req.body[f].trim() || null, id);
+      await db.prepare(`UPDATE users SET ${f} = ? WHERE id = ?`).run(req.body[f].trim() || null, id);
     }
   }
   res.json({ ok: true });
 });
 
-app.delete('/api/admin/employees/:id', perms.requirePerm('admin.employees.manage'), (req, res) => {
+app.delete('/api/admin/employees/:id', perms.requirePerm('admin.employees.manage'), async (req, res) => {
   const id = Number(req.params.id);
-  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(id);
+  const user = await db.prepare('SELECT * FROM users WHERE id = ?').get(id);
   if (!user) return res.status(404).json({ error: 'الحساب مش موجود.' });
   if (user.id === req.user.id) return res.status(400).json({ error: 'مينفعش تحذف حسابك إنت.' });
-  if (perms.has(id, 'admin.permissions.manage')) {
-    const others = db.prepare(`SELECT COUNT(*) AS c FROM user_permissions up JOIN users u ON u.id = up.user_id
+  if (await perms.has(id, 'admin.permissions.manage')) {
+    const others = await db.prepare(`SELECT COUNT(*) AS c FROM user_permissions up JOIN users u ON u.id = up.user_id
       WHERE up.permission_key = 'admin.permissions.manage' AND u.active = 1 AND up.user_id <> ?`).get(id).c;
     if (others === 0) return res.status(400).json({ error: 'الحساب ده آخر واحد عنده صلاحية إدارة الصلاحيات.' });
   }
-  db.prepare('DELETE FROM users WHERE id = ?').run(id);
+  await db.prepare('DELETE FROM users WHERE id = ?').run(id);
   res.json({ ok: true });
 });
 
-app.get('/api/admin/history', perms.requirePerm('admin.records.view_all'), (req, res) => {
+app.get('/api/admin/history', perms.requirePerm('admin.records.view_all'), async (req, res) => {
   const userId = Number(req.query.user_id);
   const month = /^\d{4}-\d{2}$/.test(String(req.query.month || '')) ? req.query.month : t.monthKey();
-  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
+  const user = await db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
   if (!user) return res.status(404).json({ error: 'الموظف مش موجود.' });
-  const rows = db.prepare('SELECT * FROM attendance WHERE user_id = ? AND work_date LIKE ? ORDER BY work_date DESC')
+  const rows = await db.prepare('SELECT * FROM attendance WHERE user_id = ? AND work_date LIKE ? ORDER BY work_date DESC')
     .all(userId, `${month}-%`);
   res.json({
-    month, employee: publicUser(user),
+    month, employee: await publicUser(user),
     rows: rows.map((r) => {
       const view = recordView(r);
       const netMin = r.check_in_at && r.check_out_at ? t.minutesBetween(r.check_in_at, r.check_out_at) : 0;
       return { ...view, overtime_minutes: Math.max(0, netMin - STANDARD_MIN) };
     }),
-    summary: monthSummary(userId, month),
+    summary: await monthSummary(userId, month),
   });
 });
 
-app.post('/api/admin/attendance/:id/overtime', perms.requirePerm('admin.overtime.approve'), (req, res) => {
+app.post('/api/admin/attendance/:id/overtime', perms.requirePerm('admin.overtime.approve'), async (req, res) => {
   const id = Number(req.params.id);
-  const row = db.prepare('SELECT * FROM attendance WHERE id = ?').get(id);
+  const row = await db.prepare('SELECT * FROM attendance WHERE id = ?').get(id);
   if (!row) return res.status(404).json({ error: 'السجل مش موجود.' });
   const approved = !!req.body?.approved;
-  db.prepare('UPDATE attendance SET overtime_approved = ? WHERE id = ?').run(approved ? 1 : 0, id);
-  if (approved) notify(row.user_id, 'تم اعتماد العمل الإضافي', `تم اعتماد الإضافي ليوم ${row.work_date}.`);
+  await db.prepare('UPDATE attendance SET overtime_approved = ? WHERE id = ?').run(approved ? 1 : 0, id);
+  if (approved) await notify(row.user_id, 'تم اعتماد العمل الإضافي', `تم اعتماد الإضافي ليوم ${row.work_date}.`);
   res.json({ ok: true });
 });
 
-app.get('/api/admin/requests', perms.requirePerm('admin.requests.review'), (req, res) => {
-  const leaves = db.prepare(`SELECT l.*, u.name AS employee_name, u.employee_code
+app.get('/api/admin/requests', perms.requirePerm('admin.requests.review'), async (req, res) => {
+  const leaves = await db.prepare(`SELECT l.*, u.name AS employee_name, u.employee_code
     FROM leave_requests l JOIN users u ON u.id = l.user_id ORDER BY (l.status = 'pending') DESC, l.created_at DESC`).all();
-  const corrections = db.prepare(`SELECT c.*, u.name AS employee_name, u.employee_code
+  const corrections = await db.prepare(`SELECT c.*, u.name AS employee_name, u.employee_code
     FROM correction_requests c JOIN users u ON u.id = c.user_id ORDER BY (c.status = 'pending') DESC, c.created_at DESC`).all();
   res.json({
     leaves: leaves.map((r) => ({ ...r, type_label: LEAVE_TYPES[r.type] || r.type })),
@@ -474,87 +497,289 @@ app.get('/api/admin/requests', perms.requirePerm('admin.requests.review'), (req,
   });
 });
 
-app.post('/api/admin/requests/leave/:id', perms.requirePerm('admin.requests.review'), (req, res) => {
+app.post('/api/admin/requests/leave/:id', perms.requirePerm('admin.requests.review'), async (req, res) => {
   const id = Number(req.params.id);
   const action = String(req.body?.action || '');
   const note = String(req.body?.note || '').trim() || null;
   if (!['approve', 'reject'].includes(action)) return res.status(400).json({ error: 'الإجراء غير معروف.' });
-  const row = db.prepare('SELECT * FROM leave_requests WHERE id = ?').get(id);
+  const row = await db.prepare('SELECT * FROM leave_requests WHERE id = ?').get(id);
   if (!row) return res.status(404).json({ error: 'الطلب مش موجود.' });
   if (row.status !== 'pending') return res.status(409).json({ error: 'الطلب ده اتراجع خلاص.' });
   const status = action === 'approve' ? 'approved' : 'rejected';
-  db.prepare('UPDATE leave_requests SET status = ?, admin_note = ?, reviewed_by = ?, reviewed_at = ? WHERE id = ?')
+  await db.prepare('UPDATE leave_requests SET status = ?, admin_note = ?, reviewed_by = ?, reviewed_at = ? WHERE id = ?')
     .run(status, note, req.user.id, nowIso(), id);
-  notify(row.user_id, status === 'approved' ? 'تمت الموافقة على طلب إجازتك' : 'طلب إجازتك اترفض',
+  await notify(row.user_id, status === 'approved' ? 'تمت الموافقة على طلب إجازتك' : 'طلب إجازتك اترفض',
     `${LEAVE_TYPES[row.type] || row.type} من ${row.start_date} إلى ${row.end_date}.${note ? ` ملاحظة: ${note}` : ''}`);
   res.json({ ok: true });
 });
 
-app.post('/api/admin/requests/correction/:id', perms.requirePerm('admin.requests.review'), (req, res) => {
+app.post('/api/admin/requests/correction/:id', perms.requirePerm('admin.requests.review'), async (req, res) => {
   const id = Number(req.params.id);
   const action = String(req.body?.action || '');
   const note = String(req.body?.note || '').trim() || null;
   if (!['approve', 'reject'].includes(action)) return res.status(400).json({ error: 'الإجراء غير معروف.' });
-  const row = db.prepare('SELECT * FROM correction_requests WHERE id = ?').get(id);
+  const row = await db.prepare('SELECT * FROM correction_requests WHERE id = ?').get(id);
   if (!row) return res.status(404).json({ error: 'الطلب مش موجود.' });
   if (row.status !== 'pending') return res.status(409).json({ error: 'الطلب ده اتراجع خلاص.' });
   const status = action === 'approve' ? 'approved' : 'rejected';
 
   if (action === 'approve') {
-    const existing = getRecord(row.user_id, row.work_date);
+    const existing = await getRecord(row.user_id, row.work_date);
     const inIso = row.check_in_time ? t.localToIso(row.work_date, row.check_in_time) : (existing?.check_in_at ?? null);
     const outIso = row.check_out_time ? t.localToIso(row.work_date, row.check_out_time) : (existing?.check_out_at ?? null);
     if (existing) {
-      db.prepare('UPDATE attendance SET check_in_at = ?, check_out_at = ?, note = ? WHERE id = ?')
+      await db.prepare('UPDATE attendance SET check_in_at = ?, check_out_at = ?, note = ? WHERE id = ?')
         .run(inIso, outIso, 'تم التصحيح بموافقة الأدمن', existing.id);
     } else {
-      db.prepare(`INSERT INTO attendance (user_id, work_date, check_in_at, check_out_at, note)
+      await db.prepare(`INSERT INTO attendance (user_id, work_date, check_in_at, check_out_at, note)
         VALUES (?,?,?,?,?)`).run(row.user_id, row.work_date, inIso, outIso, 'تم التصحيح بموافقة الأدمن');
     }
   }
 
-  db.prepare('UPDATE correction_requests SET status = ?, admin_note = ?, reviewed_by = ?, reviewed_at = ? WHERE id = ?')
+  await db.prepare('UPDATE correction_requests SET status = ?, admin_note = ?, reviewed_by = ?, reviewed_at = ? WHERE id = ?')
     .run(status, note, req.user.id, nowIso(), id);
-  notify(row.user_id, status === 'approved' ? 'تم تصحيح سجلك' : 'طلب التصحيح اترفض',
+  await notify(row.user_id, status === 'approved' ? 'تم تصحيح سجلك' : 'طلب التصحيح اترفض',
     `يوم ${row.work_date}.${note ? ` ملاحظة: ${note}` : ''}`);
   res.json({ ok: true });
 });
 
-app.get('/api/admin/summary', perms.requirePerm('admin.records.view_all'), (req, res) => {
+app.get('/api/admin/summary', perms.requirePerm('admin.records.view_all'), async (req, res) => {
   const month = /^\d{4}-\d{2}$/.test(String(req.query.month || '')) ? req.query.month : t.monthKey();
-  const employees = db.prepare("SELECT id, name, employee_code FROM users WHERE role = 'employee' AND active = 1").all();
-  res.json({ month, rows: employees.map((e) => ({ ...e, summary: monthSummary(e.id, month) })) });
+  const employees = await db.prepare("SELECT id, name, employee_code FROM users WHERE role = 'employee' AND active = 1").all();
+  const withSummaries = await Promise.all(employees.map(async (e) => ({ ...e, summary: await monthSummary(e.id, month) })));
+  res.json({ month, rows: withSummaries });
 });
 
 // ---------- permissions (admin) ----------
-app.get('/api/admin/permissions', perms.requirePerm('admin.permissions.manage'), (req, res) => {
-  const users = db.prepare('SELECT id, name, username, role, active FROM users ORDER BY role DESC, name').all();
+app.get('/api/admin/permissions', perms.requirePerm('admin.permissions.manage'), async (req, res) => {
+  const users = await db.prepare('SELECT id, name, username, role, active FROM users ORDER BY role DESC, name').all();
   res.json({
     catalog: perms.CATALOG,
-    users: users.map((u) => ({ ...u, permissions: perms.listFor(u.id) })),
+    users: await Promise.all(users.map(async (u) => ({ ...u, permissions: await perms.listFor(u.id) }))),
   });
 });
 
-app.post('/api/admin/permissions', perms.requirePerm('admin.permissions.manage'), (req, res) => {
+app.post('/api/admin/permissions', perms.requirePerm('admin.permissions.manage'), async (req, res) => {
   const userId = Number(req.body?.user_id);
   const key = String(req.body?.key || '');
   const granted = !!req.body?.granted;
   if (!perms.KEYS.includes(key)) return res.status(400).json({ error: 'مفتاح الصلاحية غير معروف.' });
-  const target = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
+  const target = await db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
   if (!target) return res.status(404).json({ error: 'الحساب مش موجود.' });
 
   if (!granted && key === 'admin.permissions.manage') {
     if (userId === req.user.id) return res.status(400).json({ error: 'مينفعش تسحب من نفسك صلاحية إدارة الصلاحيات.' });
-    const holders = db.prepare(`SELECT COUNT(*) AS c FROM user_permissions up JOIN users u ON u.id = up.user_id
+    const holders = await db.prepare(`SELECT COUNT(*) AS c FROM user_permissions up JOIN users u ON u.id = up.user_id
       WHERE up.permission_key = ? AND u.active = 1 AND u.role = 'admin' AND up.user_id <> ?`).get(key, userId).c;
     if (holders === 0) return res.status(400).json({ error: 'لازم يفضل أدمن واحد على الأقل عنده صلاحية إدارة الصلاحيات.' });
   }
 
-  if (granted) perms.grant(userId, key, req.user.id);
-  else perms.revoke(userId, key);
+  if (granted) await perms.grant(userId, key, req.user.id);
+  else await perms.revoke(userId, key);
   const label = (perms.CATALOG.find((p) => p.key === key) || {}).label || key;
-  notify(userId, granted ? 'تم منحك صلاحية جديدة' : 'تم سحب صلاحية من حسابك', label);
-  res.json({ ok: true, permissions: perms.listFor(userId) });
+  await notify(userId, granted ? 'تم منحك صلاحية جديدة' : 'تم سحب صلاحية من حسابك', label);
+  res.json({ ok: true, permissions: await perms.listFor(userId) });
+});
+
+// ---------- الموقع المباشر والنطاق الجغرافي ----------
+const DEFAULT_RADIUS_M = 100;
+const GEOFENCE_MIN_OUT_PINGS = 2;
+const GEOFENCE_GRACE_SECONDS = 60;
+
+function distanceMeters(lat1, lng1, lat2, lng2) {
+  const R = 6371000;
+  const toRad = (d) => (d * Math.PI) / 180;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+  return Math.round(2 * R * Math.asin(Math.sqrt(a)));
+}
+
+async function getSetting(key) {
+  const row = await db.prepare('SELECT value FROM settings WHERE key = ?').get(key);
+  return row ? row.value : null;
+}
+
+async function setSetting(key, value) {
+  await db.prepare(`INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value`)
+    .run(key, value === null ? null : String(value));
+}
+
+async function siteArea() {
+  const latRaw = await getSetting('geofence.lat');
+  const lngRaw = await getSetting('geofence.lng');
+  if (latRaw === null || lngRaw === null) return null;
+  const lat = Number(latRaw);
+  const lng = Number(lngRaw);
+  const radius = Number(await getSetting('geofence.radius_m')) || DEFAULT_RADIUS_M;
+  if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+  return { lat, lng, radius_m: radius, source: 'site' };
+}
+
+async function areaFor(userId) {
+  const row = await db.prepare('SELECT lat, lng, radius_m FROM work_areas WHERE user_id = ?').get(userId);
+  if (row) return { lat: Number(row.lat), lng: Number(row.lng), radius_m: Number(row.radius_m), source: 'employee' };
+  return siteArea();
+}
+
+function mapUrl(lat, lng) {
+  return `https://maps.google.com/?q=${lat},${lng}`;
+}
+
+app.get('/api/location/status', requireAuth, async (req, res) => {
+  const rec = await getRecord(req.user.id, t.dayKey());
+  res.json({
+    can_track: await perms.has(req.user.id, 'attendance.location_track'),
+    tracking_active: !!(rec && rec.check_in_at && !rec.check_out_at),
+    attendance_id: rec ? rec.id : null,
+    area: await areaFor(req.user.id),
+    ping_seconds: 30,
+  });
+});
+
+app.post('/api/location/ping', perms.requirePerm('attendance.location_track'), async (req, res) => {
+  const lat = Number(req.body?.lat);
+  const lng = Number(req.body?.lng);
+  const accuracy = req.body?.accuracy === undefined || req.body?.accuracy === null ? null : Number(req.body.accuracy);
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+    return res.status(400).json({ error: 'إحداثيات غير صحيحة.' });
+  }
+
+  const rec = await getRecord(req.user.id, t.dayKey());
+  if (!rec || !rec.check_in_at) return res.status(409).json({ error: 'مش مسجّل حضور النهاردة، التتبّع مش شغال.' });
+  if (rec.check_out_at) return res.status(409).json({ error: 'انت مسجّل انصراف، التتبّع وقف.' });
+
+  const area = await areaFor(req.user.id);
+  let distance = null;
+  let inRange = null;
+  if (area) {
+    distance = distanceMeters(area.lat, area.lng, lat, lng);
+    inRange = distance <= area.radius_m;
+  }
+
+  const at = new Date().toISOString();
+  await db.prepare(`INSERT INTO location_pings (attendance_id, user_id, lat, lng, accuracy, distance_m, in_range, recorded_at)
+    VALUES (?,?,?,?,?,?,?,?)`).run(rec.id, req.user.id, lat, lng, accuracy, distance, inRange === null ? null : (inRange ? 1 : 0), at);
+
+  let alerted = false;
+  if (inRange === false) {
+    const outSince = rec.geofence_out_since || at;
+    const outCount = Number(rec.geofence_out_count || 0) + 1;
+    await db.prepare('UPDATE attendance SET geofence_out_since = ?, geofence_out_count = ? WHERE id = ?').run(outSince, outCount, rec.id);
+    const elapsedSec = (Date.now() - new Date(outSince).getTime()) / 1000;
+    if (!rec.geofence_alerted_at && outCount >= GEOFENCE_MIN_OUT_PINGS && elapsedSec >= GEOFENCE_GRACE_SECONDS) {
+      const admins = await db.prepare(`SELECT DISTINCT u.id FROM user_permissions up JOIN users u ON u.id = up.user_id
+        WHERE up.permission_key IN ('admin.records.view_all', 'admin.location.manage') AND u.active = 1`).all();
+      for (const admin of admins) {
+        await notify(admin.id, 'خارج النطاق', `${req.user.name} خرج من نطاق العمل الساعة ${t.timeHM(new Date(at))}، بعيد عن المركز ${distance} متر (المسموح ${area.radius_m} متر).`);
+      }
+      await db.prepare('UPDATE attendance SET geofence_alerted_at = ? WHERE id = ?').run(at, rec.id);
+      alerted = true;
+    }
+  } else if (inRange === true && (rec.geofence_out_since || rec.geofence_alerted_at)) {
+    await db.prepare('UPDATE attendance SET geofence_out_since = NULL, geofence_out_count = 0, geofence_alerted_at = NULL WHERE id = ?').run(rec.id);
+  }
+
+  res.json({ ok: true, in_range: inRange, distance_m: distance, radius_m: area ? area.radius_m : null, alerted });
+});
+
+app.get('/api/admin/location', perms.requirePerm('admin.records.view_all'), async (req, res) => {
+  const today = t.dayKey();
+  const rows = await db.prepare(`SELECT a.id AS attendance_id, a.user_id, a.check_in_at, a.check_out_at, a.geofence_out_since,
+      u.name, u.employee_code, u.job_title
+    FROM attendance a JOIN users u ON u.id = a.user_id
+    WHERE a.work_date = ? AND a.check_in_at IS NOT NULL AND a.check_out_at IS NULL
+    ORDER BY u.name`).all(today);
+
+  const out = [];
+  for (const r of rows) {
+    const last = await db.prepare(`SELECT lat, lng, accuracy, distance_m, in_range, recorded_at FROM location_pings
+      WHERE attendance_id = ? ORDER BY recorded_at DESC LIMIT 1`).get(r.attendance_id);
+    const count = await db.prepare('SELECT COUNT(*) AS c FROM location_pings WHERE attendance_id = ?').get(r.attendance_id);
+    out.push({
+      attendance_id: r.attendance_id,
+      user_id: r.user_id,
+      name: r.name,
+      employee_code: r.employee_code,
+      job_title: r.job_title,
+      check_in: t.timeHM(new Date(r.check_in_at)),
+      ping_count: Number(count.c),
+      out_of_range: !!(r.geofence_out_since && (!last || last.in_range === 0)),
+      area: await areaFor(r.user_id),
+      last: last ? {
+        lat: last.lat,
+        lng: last.lng,
+        accuracy: last.accuracy,
+        distance_m: last.distance_m,
+        in_range: last.in_range,
+        recorded_at: last.recorded_at,
+        seconds_ago: Math.max(0, Math.round((Date.now() - new Date(last.recorded_at).getTime()) / 1000)),
+        map_url: mapUrl(last.lat, last.lng),
+      } : null,
+    });
+  }
+  res.json({ date: today, default_area: await siteArea(), rows: out });
+});
+
+app.get('/api/admin/location/:attendanceId', perms.requirePerm('admin.records.view_all'), async (req, res) => {
+  const id = Number(req.params.attendanceId);
+  const rec = await db.prepare(`SELECT a.*, u.name, u.employee_code FROM attendance a JOIN users u ON u.id = a.user_id WHERE a.id = ?`).get(id);
+  if (!rec) return res.status(404).json({ error: 'السجل مش موجود.' });
+  const pings = await db.prepare(`SELECT lat, lng, accuracy, distance_m, in_range, recorded_at FROM location_pings
+    WHERE attendance_id = ? ORDER BY recorded_at ASC`).all(id);
+  res.json({
+    attendance: {
+      id: rec.id, name: rec.name, employee_code: rec.employee_code, work_date: rec.work_date,
+      check_in_at: rec.check_in_at, check_out_at: rec.check_out_at,
+    },
+    area: await areaFor(rec.user_id),
+    pings: pings.map((p) => ({ ...p, map_url: mapUrl(p.lat, p.lng) })),
+  });
+});
+
+app.get('/api/admin/work-areas', perms.requirePerm('admin.location.manage'), async (req, res) => {
+  const users = await db.prepare('SELECT id, name, username, role, active FROM users ORDER BY role DESC, name').all();
+  const rows = await Promise.all(users.map(async (u) => ({
+    ...u,
+    area: await areaFor(u.id),
+    override: !!(await db.prepare('SELECT 1 AS ok FROM work_areas WHERE user_id = ?').get(u.id)),
+  })));
+  res.json({
+    default_area: await siteArea(),
+    default_radius: Number(await getSetting('geofence.radius_m')) || DEFAULT_RADIUS_M,
+    users: rows,
+  });
+});
+
+app.post('/api/admin/work-areas', perms.requirePerm('admin.location.manage'), async (req, res) => {
+  const lat = Number(req.body?.lat);
+  const lng = Number(req.body?.lng);
+  const radius = Math.round(Number(req.body?.radius_m || DEFAULT_RADIUS_M));
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+    return res.status(400).json({ error: 'إحداثيات غير صحيحة.' });
+  }
+  if (!Number.isFinite(radius) || radius < 20 || radius > 20000) {
+    return res.status(400).json({ error: 'نصف القطر لازم يكون بين ٢٠ و٢٠٠٠٠ متر.' });
+  }
+  const target = req.body?.user_id;
+  if (target === null || target === undefined || target === '') {
+    await setSetting('geofence.lat', lat);
+    await setSetting('geofence.lng', lng);
+    await setSetting('geofence.radius_m', radius);
+    return res.json({ ok: true, default_area: await siteArea() });
+  }
+  const userId = Number(target);
+  const target_user = await db.prepare('SELECT id FROM users WHERE id = ?').get(userId);
+  if (!target_user) return res.status(404).json({ error: 'الحساب مش موجود.' });
+  await db.prepare(`INSERT INTO work_areas (user_id, lat, lng, radius_m, updated_at) VALUES (?,?,?,?,?)
+    ON CONFLICT (user_id) DO UPDATE SET lat = excluded.lat, lng = excluded.lng, radius_m = excluded.radius_m, updated_at = excluded.updated_at`)
+    .run(userId, lat, lng, radius, new Date().toISOString());
+  res.json({ ok: true, area: await areaFor(userId) });
+});
+
+app.delete('/api/admin/work-areas/:userId', perms.requirePerm('admin.location.manage'), async (req, res) => {
+  await db.prepare('DELETE FROM work_areas WHERE user_id = ?').run(Number(req.params.userId));
+  res.json({ ok: true });
 });
 
 // SPA fallback
@@ -569,6 +794,8 @@ app.use((err, req, res, next) => {
   res.status(500).json({ error: 'حصل خطأ في السيرفر. جرّب تاني.' });
 });
 
+bootstrap().then(() => {
 app.listen(PORT, () => {
   console.log(`Workforce Attendance شغّال على http://localhost:${PORT}`);
 });
+}).catch((e) => { console.error('فشل تشغيل التطبيق:', e); process.exit(1); });

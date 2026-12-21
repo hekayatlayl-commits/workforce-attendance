@@ -16,14 +16,16 @@ const CATALOG = [
   { key: 'admin.requests.review', label: 'مراجعة الطلبات', scope: 'admin', description: 'يوافق أو يرفض طلبات الإجازة والتصحيح.' },
   { key: 'admin.overtime.approve', label: 'اعتماد العمل الإضافي', scope: 'admin', description: 'يعتمد ساعات الإضافي في السجلات.' },
   { key: 'admin.permissions.manage', label: 'إدارة الصلاحيات', scope: 'admin', description: 'يمنح أو يسحب صلاحيات أي حساب.' },
+  { key: 'attendance.location_track', label: 'تتبّع الموقع أثناء الحضور', scope: 'employee', description: 'يبعت موقعه للسيرفر كل شوية وهو مسجّل حضور.' },
+  { key: 'admin.location.manage', label: 'إدارة نطاق العمل والموقع', scope: 'admin', description: 'يحدد مركز نطاق العمل ونصف القطر ويتابع المواقع.' },
 ];
 
 const KEYS = CATALOG.map((p) => p.key);
 
-function ensureCatalog() {
+async function ensureCatalog() {
   const stmt = db.prepare(`INSERT INTO permissions (key, label, scope, description) VALUES (?,?,?,?)
     ON CONFLICT(key) DO UPDATE SET label = excluded.label, scope = excluded.scope, description = excluded.description`);
-  for (const p of CATALOG) stmt.run(p.key, p.label, p.scope, p.description);
+  for (const p of CATALOG) await stmt.run(p.key, p.label, p.scope, p.description);
 }
 
 /**
@@ -39,43 +41,50 @@ function defaultsFor(role) {
   return CATALOG.filter((p) => p.scope === 'employee').map((p) => p.key);
 }
 
-function listFor(userId) {
-  return db.prepare('SELECT permission_key FROM user_permissions WHERE user_id = ?').all(userId).map((r) => r.permission_key);
+async function listFor(userId) {
+  const rows = await db.prepare('SELECT permission_key FROM user_permissions WHERE user_id = ?').all(userId);
+  return rows.map((r) => r.permission_key);
 }
 
-function has(userId, key) {
-  return !!db.prepare('SELECT 1 AS ok FROM user_permissions WHERE user_id = ? AND permission_key = ?').get(userId, key);
+async function has(userId, key) {
+  const row = await db.prepare('SELECT 1 AS ok FROM user_permissions WHERE user_id = ? AND permission_key = ?').get(userId, key);
+  return !!row;
 }
 
-function grant(userId, key, grantedBy) {
+async function grant(userId, key, grantedBy) {
   if (!KEYS.includes(key)) throw new Error('مفتاح الصلاحية غير معروف.');
-  db.prepare(`INSERT INTO user_permissions (user_id, permission_key, granted_by, granted_at) VALUES (?,?,?,?)
+  await db.prepare(`INSERT INTO user_permissions (user_id, permission_key, granted_by, granted_at) VALUES (?,?,?,?)
     ON CONFLICT(user_id, permission_key) DO NOTHING`).run(userId, key, grantedBy || null, new Date().toISOString());
 }
 
-function revoke(userId, key) {
-  db.prepare('DELETE FROM user_permissions WHERE user_id = ? AND permission_key = ?').run(userId, key);
+async function revoke(userId, key) {
+  await db.prepare('DELETE FROM user_permissions WHERE user_id = ? AND permission_key = ?').run(userId, key);
 }
 
-function grantDefaults(userId, role) {
-  for (const key of defaultsFor(role)) grant(userId, key, null);
+async function grantDefaults(userId, role) {
+  for (const key of defaultsFor(role)) await grant(userId, key, null);
 }
 
 /** ميدلوير: لازم يكون داخل + معاه الصلاحية */
 function requirePerm(key) {
-  return (req, res, next) => {
-    if (!req.user) return res.status(401).json({ error: 'الجلسة منتهية، سجّل الدخول تاني.' });
-    if (!has(req.user.id, key)) return res.status(403).json({ error: 'مالكش صلاحية للعملية دي. كلّم الأدمن.' });
-    next();
+  return async (req, res, next) => {
+    try {
+      if (!req.user) return res.status(401).json({ error: 'الجلسة منتهية، سجّل الدخول تاني.' });
+      if (!(await has(req.user.id, key))) return res.status(403).json({ error: 'مالكش صلاحية للعملية دي. كلّم الأدمن.' });
+      next();
+    } catch (e) { next(e); }
   };
 }
 
 /** ميدلوير: لازم واحدة على الأقل من الصلاحيات دي (من غير أي دور ثابت) */
 function requireAnyPerm(keys) {
-  return (req, res, next) => {
-    if (!req.user) return res.status(401).json({ error: 'الجلسة منتهية، سجّل الدخول تاني.' });
-    if (!keys.some((k) => has(req.user.id, k))) return res.status(403).json({ error: 'مالكش صلاحية للعملية دي.' });
-    next();
+  return async (req, res, next) => {
+    try {
+      if (!req.user) return res.status(401).json({ error: 'الجلسة منتهية، سجّل الدخول تاني.' });
+      const checks = await Promise.all(keys.map((k) => has(req.user.id, k)));
+      if (!checks.some(Boolean)) return res.status(403).json({ error: 'مالكش صلاحية للعملية دي.' });
+      next();
+    } catch (e) { next(e); }
   };
 }
 

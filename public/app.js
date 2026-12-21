@@ -119,6 +119,7 @@ function summaryHtml(s) {
 /* ---------------- views ---------------- */
 function viewToday() {
   return `
+    <div id="trackBanner"></div>
     <div class="card clock-card">
       <div class="clock-time" id="clockTime">--:--:--</div>
       <div class="clock-date" id="clockDate">—</div>
@@ -159,6 +160,7 @@ async function loadToday() {
   outBtn.textContent = rec && rec.check_out ? `مسجّل انصراف ${rec.check_out}` : 'تسجيل الانصراف';
   inBtn.onclick = () => punch('in', inBtn);
   outBtn.onclick = () => punch('out', outBtn);
+  await syncTracking();
 }
 
 function getPosition() {
@@ -183,6 +185,7 @@ async function punch(kind, btn) {
     btn.textContent = 'بنحفظ…';
     const res = await api(`/api/${kind === 'in' ? 'check-in' : 'check-out'}`, { method: 'POST', body: geo });
     toast(kind === 'in' ? 'تم تسجيل حضورك' : 'تم تسجيل انصرافك');
+    if (kind === 'in') startTracking(); else stopTracking();
     if (kind === 'in' && res.late_minutes > 0) toast(`سجّلت متأخر ${res.late_minutes} دقيقة`, 'error');
     await loadToday();
     refreshBadge();
@@ -381,6 +384,7 @@ function adminTabList() {
   if (can('admin.employees.manage')) tabs.push(['employees', 'الموظفون']);
   if (can('admin.requests.review')) tabs.push(['requests', 'الطلبات']);
   if (canAny(['admin.records.view_all', 'admin.overtime.approve'])) tabs.push(['records', 'السجلات']);
+  if (canAny(['admin.records.view_all', 'admin.location.manage'])) tabs.push(['location', 'الموقع']);
   if (can('admin.permissions.manage')) tabs.push(['permissions', 'الصلاحيات']);
   return tabs;
 }
@@ -406,6 +410,7 @@ async function loadAdmin() {
   const body = $('#adminBody');
   if (state.adminTab === 'employees') return adminEmployees(body);
   if (state.adminTab === 'requests') return adminRequests(body);
+  if (state.adminTab === 'location') return adminLocation(body);
   if (state.adminTab === 'permissions') return adminPermissions(body);
   return adminRecords(body);
 }
@@ -662,6 +667,214 @@ async function adminPermissions(body) {
   });
 }
 
+/* ---------------- تتبّع الموقع أثناء الحضور ---------------- */
+const track = { active: false, watchId: null, timer: null, last: null, lastSentAt: 0, denied: false, sending: false };
+
+function metersBetween(a, b) {
+  const R = 6371000;
+  const rad = (d) => (d * Math.PI) / 180;
+  const dLat = rad(b.lat - a.lat);
+  const dLng = rad(b.lng - a.lng);
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLng / 2) ** 2;
+  return Math.round(2 * R * Math.asin(Math.sqrt(h)));
+}
+
+function trackBannerHtml() {
+  if (!can('attendance.location_track')) return '';
+  if (track.denied) {
+    return `<div class="card" style="border-right:4px solid #b45309;padding:12px 14px;margin-bottom:12px">
+      <b style="font-size:13.5px">تتبّع الموقع متوقف</b>
+      <div class="geo-note" style="margin-top:6px">المتصفح رفض إذن الموقع. عشان التتبّع يشتغل: من إعدادات الموقع في المتصفح اختار «السماح بالموقع»، وبعدين اعمل تحديث للصفحة.</div>
+    </div>`;
+  }
+  if (!track.active) {
+    return `<div class="card" style="padding:12px 14px;margin-bottom:12px"><div class="geo-note">تتبّع الموقع بيبدأ لوحده بعد تسجيل الحضور، وبيقف مع تسجيل الانصراف.</div></div>`;
+  }
+  return `<div class="card" style="border-right:4px solid #0f766e;padding:12px 14px;margin-bottom:12px">
+    <b style="font-size:13.5px">تتبّع الموقع شغّال</b>
+    <div class="geo-note" style="margin-top:6px">بيبعت موقعك كل ٣٠ ثانية، وكمان لما تتحرك مسافة محسوسة. التتبّع بيشتغل بس طول ما الصفحة مفتوحة وقدّامك — لو قفلت التاب أو خرجت من التطبيق أو الشاشة اتقفلت، المتصفح بيوقف الإرسال.</div>
+  </div>`;
+}
+
+function renderTrackBanner() {
+  const el = $('#trackBanner');
+  if (el) el.innerHTML = trackBannerHtml();
+}
+
+async function sendPing(pos) {
+  if (track.sending) return;
+  track.sending = true;
+  try {
+    const res = await api('/api/location/ping', { method: 'POST', body: { lat: pos.lat, lng: pos.lng, accuracy: pos.accuracy } });
+    track.lastSentAt = Date.now();
+    if (res.in_range === false) toast(`انت خارج نطاق العمل (${res.distance_m} متر)`, 'error');
+  } catch (err) {
+    if (/مسجّل انصراف|مش مسجّل حضور|صلاحية/.test(err.message)) stopTracking();
+  } finally {
+    track.sending = false;
+  }
+}
+
+function onTrackPosition(pos) {
+  const p = { lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: pos.coords.accuracy };
+  const moved = track.last ? metersBetween(track.last, p) : Infinity;
+  track.last = p;
+  const due = Date.now() - track.lastSentAt > 29000;
+  if (moved > 25 || due) sendPing(p);
+}
+
+function onTrackError(err) {
+  if (err && err.code === 1) {
+    stopTracking();
+    track.denied = true;
+    renderTrackBanner();
+    toast('المتصفح رفض إذن الموقع، التتبّع وقف', 'error');
+  }
+}
+
+function startTracking() {
+  if (track.active || !can('attendance.location_track') || !navigator.geolocation) return;
+  track.active = true;
+  track.denied = false;
+  track.watchId = navigator.geolocation.watchPosition(onTrackPosition, onTrackError, { enableHighAccuracy: true, maximumAge: 15000, timeout: 25000 });
+  track.timer = setInterval(() => { if (track.last) sendPing(track.last); }, 30000);
+  renderTrackBanner();
+}
+
+function stopTracking() {
+  if (track.watchId != null && navigator.geolocation) navigator.geolocation.clearWatch(track.watchId);
+  clearInterval(track.timer);
+  track.watchId = null;
+  track.timer = null;
+  track.active = false;
+  track.last = null;
+  track.lastSentAt = 0;
+  renderTrackBanner();
+}
+
+async function syncTracking() {
+  try {
+    const st = await api('/api/location/status');
+    if (st.can_track && st.tracking_active) startTracking();
+    else stopTracking();
+  } catch (e) { /* ignore */ }
+}
+
+/* ---------------- لوحة الموقع (أدمن) ---------------- */
+function agoLabel(seconds) {
+  if (seconds == null) return '—';
+  if (seconds < 60) return `قبل ${seconds} ثانية`;
+  const m = Math.round(seconds / 60);
+  if (m < 60) return `قبل ${m} دقيقة`;
+  return `قبل ${Math.round(m / 60)} ساعة`;
+}
+
+async function adminLocation(body) {
+  const data = await api('/api/admin/location');
+  const areas = can('admin.location.manage') ? await api('/api/admin/work-areas').catch(() => null) : null;
+
+  const rowsHtml = data.rows.length ? data.rows.map((r) => {
+    const status = !r.area
+      ? '<span class="pill grey"><span class="dot"></span>من غير نطاق</span>'
+      : (r.out_of_range ? '<span class="pill amber"><span class="dot"></span>خارج النطاق</span>' : '<span class="pill"><span class="dot"></span>داخل النطاق</span>');
+    const last = r.last;
+    return `<div class="card" style="box-shadow:none;border:1px solid var(--line);margin:0 0 10px;padding:12px 14px">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
+        <div>
+          <div style="font-weight:800;font-size:14px">${esc(r.name)}</div>
+          <div class="sub" style="font-size:11.5px">${esc(r.employee_code || '')} · حضور ${esc(r.check_in)}</div>
+        </div>
+        ${status}
+      </div>
+      <div class="geo-note" style="margin-top:8px">
+        ${last
+          ? `آخر تحديث ${agoLabel(last.seconds_ago)}${last.distance_m != null ? ` · بعيد عن المركز ${last.distance_m} متر` : ''}${last.accuracy ? ` · دقة ±${Math.round(last.accuracy)} م` : ''}`
+          : 'مفيش قراءات موقع لسه — التتبّع بيبدأ من موبايل الموظف وهو فاتح الصفحة.'}
+      </div>
+      <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
+        ${last ? `<a class="btn btn-outline" style="flex:1;text-align:center;text-decoration:none" href="${last.map_url}" target="_blank" rel="noopener">افتح على الخريطة</a>` : ''}
+        <button class="btn btn-outline" style="flex:1" data-trail="${r.attendance_id}">سكة الحركة (${r.ping_count})</button>
+      </div>
+      <div id="trail-${r.attendance_id}"></div>
+    </div>`;
+  }).join('') : '<div class="empty">محدش مسجّل حضور دلوقتي.</div>';
+
+  const areaForm = areas ? `
+    <details class="card" style="box-shadow:none;border:1px dashed var(--line);margin:12px 0 0;padding:12px">
+      <summary style="font-weight:800;font-size:14px;cursor:pointer">نطاق العمل (${areas.default_area ? `${areas.default_area.radius_m} متر` : 'مش متحدد'})</summary>
+      <form id="areaForm" class="form-grid" style="margin-top:12px">
+        <label class="field"><span>لمين؟</span>
+          <select name="user_id">
+            <option value="">النطاق الافتراضي لكل الموظفين</option>
+            ${areas.users.filter((u) => u.active).map((u) => `<option value="${u.id}">${esc(u.name)}${u.override ? ' (مخصص)' : ''}</option>`).join('')}
+          </select>
+        </label>
+        <div style="display:flex;gap:8px">
+          <label class="field" style="flex:1"><span>خط العرض</span><input name="lat" inputmode="decimal" value="${areas.default_area ? areas.default_area.lat : ''}" required /></label>
+          <label class="field" style="flex:1"><span>خط الطول</span><input name="lng" inputmode="decimal" value="${areas.default_area ? areas.default_area.lng : ''}" required /></label>
+        </div>
+        <label class="field"><span>نصف القطر (متر)</span><input name="radius_m" inputmode="numeric" value="${areas.default_area ? areas.default_area.radius_m : areas.default_radius}" required /></label>
+        <button type="button" class="btn btn-outline" id="useMyLocation">استخدم موقعي الحالي</button>
+        <button type="submit" class="btn btn-primary">حفظ النطاق</button>
+      </form>
+      <div class="geo-note" style="margin-top:8px">لما الموظف يخرج بره النطاق، الأدمن بيوصله إشعار جوه التطبيق بعد فترة سماح دقيقة تقريبًا عشان قراءة GPS واحدة مش دقيقة متعملش إنذار كاذب.</div>
+    </details>` : '';
+
+  body.innerHTML = `
+    <div class="card-title" style="margin-bottom:8px"><h2 style="font-size:15px">مين حاضر دلوقتي</h2><span class="sub">${data.rows.length}</span></div>
+    ${rowsHtml}
+    ${areaForm}`;
+
+  body.querySelectorAll('[data-trail]').forEach((btn) => {
+    btn.onclick = async () => {
+      const id = btn.dataset.trail;
+      const box = document.getElementById(`trail-${id}`);
+      if (box.dataset.open === '1') { box.innerHTML = ''; box.dataset.open = '0'; return; }
+      box.innerHTML = '<div class="empty">جاري التحميل…</div>';
+      try {
+        const trail = await api(`/api/admin/location/${id}`);
+        box.dataset.open = '1';
+        if (!trail.pings.length) { box.innerHTML = '<div class="empty">مفيش قراءات لسه.</div>'; return; }
+        const items = trail.pings.slice(-60).map((p) => `<div style="display:flex;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid var(--line)">
+          <span style="font-size:12px">${new Date(p.recorded_at).toLocaleTimeString('en-GB', { timeZone: TZ, hour12: false })}</span>
+          <span style="font-size:12px">${p.distance_m == null ? '—' : `${p.distance_m} م`}${p.in_range === 0 ? ' · خارج' : ''}</span>
+          <a href="${p.map_url}" target="_blank" rel="noopener" style="font-size:12px">خريطة</a>
+        </div>`).join('');
+        box.innerHTML = `<div style="margin-top:10px">${items}</div>`;
+      } catch (err) {
+        box.innerHTML = `<div class="empty">${esc(err.message)}</div>`;
+      }
+    };
+  });
+
+  const form = $('#areaForm');
+  if (form) {
+    $('#useMyLocation').onclick = async () => {
+      try {
+        const geo = await getPosition();
+        form.lat.value = geo.lat;
+        form.lng.value = geo.lng;
+        toast('تم جلب موقعك الحالي');
+      } catch (err) { toast(err.message, 'error'); }
+    };
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      const fd = new FormData(form);
+      const payload = {
+        user_id: fd.get('user_id') || null,
+        lat: Number(fd.get('lat')),
+        lng: Number(fd.get('lng')),
+        radius_m: Number(fd.get('radius_m')),
+      };
+      try {
+        await api('/api/admin/work-areas', { method: 'POST', body: payload });
+        toast('تم حفظ النطاق');
+        render();
+      } catch (err) { toast(err.message, 'error'); }
+    };
+  }
+}
+
 /* ---------------- router ---------------- */
 const VIEWS = {
   today: viewToday, history: viewHistory, leave: viewLeave,
@@ -734,6 +947,8 @@ async function showApp(user) {
     ? 'admin' : 'today';
   await render();
   refreshBadge();
+  clearInterval(state.badgeTimer);
+  state.badgeTimer = setInterval(refreshBadge, 30000);
 }
 
 function bindLogin() {
@@ -756,6 +971,13 @@ function bindLogin() {
 async function logout() {
   try { await api('/api/logout', { method: 'POST' }); } catch (e) { /* ignore */ }
   showLogin();
+}
+
+/* ---------------- PWA ---------------- */
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(() => { /* مش مشكلة لو فشل */ });
+  });
 }
 
 (async function boot() {
