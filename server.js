@@ -15,6 +15,8 @@ const WORK_START = process.env.WORK_START || '09:00';
 const STANDARD_MIN = Number(process.env.STANDARD_HOURS || 8) * 60;
 const SESSION_DAYS = 30;
 const COOKIE = 'wa_session';
+// كلمة المرور الافتراضية لأي حساب جديد — لازم تتغيّر أول دخول.
+const DEFAULT_NEW_PASSWORD = '123456789';
 
 async function bootstrap() {
   await init();
@@ -131,6 +133,16 @@ app.use((req, res, next) => {
     return original(body);
   };
   next();
+});
+
+// بوابة إلزامية: أي حساب لسه على كلمة المرور المؤقتة ميقدرش يعمل أي حاجة غير تغييرها.
+// الفحص هنا على السيرفر، مش في الواجهة بس.
+const PW_CHANGE_ALLOWED = new Set(['/api/me', '/api/change-password', '/api/logout', '/api/logout-all', '/api/lang']);
+app.use((req, res, next) => {
+  if (!req.user || !req.user.must_change_password) return next();
+  if (!req.path.startsWith('/api/')) return next();
+  if (PW_CHANGE_ALLOWED.has(req.path)) return next();
+  return res.status(403).json({ error: 'لازم تغيّر كلمة المرور الأول قبل أي حاجة تانية.', code: 'must_change_password' });
 });
 
 function requireAuth(req, res, next) {
@@ -463,7 +475,7 @@ app.get('/api/admin/employees', perms.requireAnyPerm(['admin.employees.manage', 
 app.post('/api/admin/employees', perms.requirePerm('admin.employees.manage'), async (req, res) => {
   const name = String(req.body?.name || '').trim();
   const username = String(req.body?.username || '').trim().toLowerCase();
-  const password = String(req.body?.password || '');
+  const password = String(req.body?.password || '').trim() || DEFAULT_NEW_PASSWORD;
   if (name.length < 3) return res.status(400).json({ error: 'اكتب اسم الموظف.' });
   if (!/^[a-z0-9._-]{3,32}$/.test(username)) return res.status(400).json({ error: 'اسم المستخدم حروف إنجليزي وأرقام بس، ٣ حروف على الأقل.' });
   if (password.length < 8) return res.status(400).json({ error: 'كلمة المرور لازم ٨ حروف على الأقل.' });

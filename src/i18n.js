@@ -1,6 +1,7 @@
 'use strict';
 // ترجمة رسائل السيرفر: المفتاح هو النص العربي، والقيمة هي الترجمة الإنجليزية.
 const EN = {
+  'لازم تغيّر كلمة المرور الأول قبل أي حاجة تانية.': 'Change your password first before doing anything else.',
   'الحساب الأساسي مينفعش يتغيّر دوره أو يتوقف أو تتغيّر كلمة مروره من هنا.': 'The primary account cannot be demoted, disabled, or have its password reset here.',
   'الحساب الأساسي مينفعش يتحذف.': 'The primary account cannot be deleted.',
   'مينفعش تسحب إدارة الصلاحيات من الحساب الأساسي.': 'You cannot remove permission management from the primary account.',

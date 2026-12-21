@@ -53,6 +53,11 @@ async function api(path, options = {}) {
   let data = {};
   try { data = await res.json(); } catch (e) { /* ignore */ }
   if (res.status === 401) { showLogin(); throw new Error(data.error || t("الجلسة منتهية")); }
+  if (res.status === 403 && data.code === 'must_change_password') {
+    if (state.me) state.me.must_change_password = true;
+    if (state.tab !== 'settings') { state.tab = 'settings'; render(); }
+    throw new Error(data.error || t("لازم تغيّر كلمة المرور الأول."));
+  }
   if (!res.ok) throw new Error(data.error || t("حصل خطأ، جرّب تاني."));
   return data;
 }
@@ -422,7 +427,7 @@ async function adminEmployees(body) {
         <label class="field"><span>${t("الاسم")}</span><input name="name" required /></label>
         <div class="two-col">
           <label class="field"><span>${t("اسم المستخدم")}</span><input name="username" required placeholder="ahmed" /></label>
-          <label class="field"><span>${t("كلمة المرور")}</span><input name="password" required minlength="8" /></label>
+          <label class="field"><span>${t("كلمة المرور المؤقتة")}</span><input name="password" value="123456789" minlength="8" /></label>
         </div>
         <div class="two-col">
           <label class="field"><span>${t("كود الموظف")}</span><input name="employee_code" placeholder="EMP-1026" /></label>
