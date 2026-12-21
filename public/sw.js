@@ -1,7 +1,7 @@
 'use strict';
 // Service Worker: بيخزن هيكل التطبيق (الصفحة + الملفات الثابتة) عشان يفتح بسرعة،
 // وكل نداءات الـ API بتروح للشبكة على طول (مفيش تخزين لبيانات الحضور).
-const CACHE = 'wa-shell-v2';
+const CACHE = 'wa-shell-v3';
 const SHELL = [
   '/',
   '/index.html',
@@ -35,17 +35,12 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET' || url.origin !== self.location.origin || url.pathname.startsWith('/api/')) {
     return;
   }
-  if (req.mode === 'navigate') {
-    event.respondWith(
-      fetch(req).catch(() => caches.match('/index.html')),
-    );
-    return;
-  }
+  // network-first: الملفات بتتحدث على طول، والكاش للوضع الأوفلاين بس
   event.respondWith(
-    caches.match(req).then((hit) => hit || fetch(req).then((res) => {
+    fetch(req).then((res) => {
       const copy = res.clone();
       caches.open(CACHE).then((cache) => cache.put(req, copy)).catch(() => {});
       return res;
-    })),
+    }).catch(() => caches.match(req).then((hit) => hit || caches.match('/index.html'))),
   );
 });
