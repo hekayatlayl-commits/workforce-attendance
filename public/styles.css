@@ -247,7 +247,9 @@ table.table tr:last-child td { border-bottom: none; }
 .toast.error { background: #b91c1c; }
 
 /* ---------- admin ---------- */
-.tabs { display: flex; gap: 6px; background: #e8efee; padding: 4px; border-radius: 13px; margin-bottom: 14px; }
+.tabs { display: flex; gap: 6px; background: #e8efee; padding: 4px; border-radius: 13px; margin-bottom: 14px; overflow-x: auto; scrollbar-width: none; }
+.tabs::-webkit-scrollbar { display: none; }
+.tabs button { flex: 0 0 auto; white-space: nowrap; }
 .tabs button {
   flex: 1; border: none; background: none; padding: 9px 6px; border-radius: 10px;
   font-size: 13px; font-weight: 700; color: #475569;

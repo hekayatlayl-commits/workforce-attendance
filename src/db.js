@@ -117,6 +117,15 @@ CREATE INDEX IF NOT EXISTS idx_correction_user ON correction_requests (user_id, 
 CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications (user_id, read_at);
 CREATE INDEX IF NOT EXISTS idx_user_permissions_user ON user_permissions (user_id);
 
+CREATE TABLE IF NOT EXISTS alert_log (
+  id         SERIAL PRIMARY KEY,
+  kind       TEXT    NOT NULL,
+  user_id    INTEGER NOT NULL,
+  work_date  TEXT    NOT NULL,
+  created_at TEXT    NOT NULL,
+  UNIQUE (kind, user_id, work_date)
+);
+
 CREATE TABLE IF NOT EXISTS settings (
   key   TEXT PRIMARY KEY,
   value TEXT

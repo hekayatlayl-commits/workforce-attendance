@@ -384,6 +384,7 @@ function adminTabList() {
   if (canAny(['admin.records.view_all', 'admin.location.manage'])) tabs.push(['location', t("الموقع")]);
   if (can('admin.reports.view')) tabs.push(['reports', t("التقارير")]);
   if (can('admin.audit.view')) tabs.push(['audit', t("سجل التدقيق")]);
+  if (can('admin.settings.manage')) tabs.push(['cfg', t("الإعدادات")]);
   if (can('admin.permissions.manage')) tabs.push(['permissions', t("الصلاحيات")]);
   return tabs;
 }
@@ -411,6 +412,7 @@ async function loadAdmin() {
   if (state.adminTab === 'requests') return adminRequests(body);
   if (state.adminTab === 'reports') return adminReport(body);
   if (state.adminTab === 'audit') return adminAudit(body);
+  if (state.adminTab === 'cfg') return adminConfig(body);
   if (state.adminTab === 'location') return adminLocation(body);
   if (state.adminTab === 'permissions') return adminPermissions(body);
   return adminRecords(body);
@@ -1232,6 +1234,49 @@ async function adminAudit(body) {
     clearTimeout(timer);
     const v = e.target.value;
     timer = setTimeout(() => { state.auditQ = v; state.auditPage = 0; render(); }, 400);
+  };
+}
+
+
+/* ---------------- إعدادات التنبيهات ---------------- */
+async function adminConfig(body) {
+  const cfg = await api('/api/admin/settings').catch((err) => ({ error: err.message }));
+  if (cfg.error) { body.innerHTML = `<div class="empty">${esc(cfg.error)}</div>`; return; }
+  body.innerHTML = `
+    <p class="geo-note" style="text-align:right;margin:0 0 10px">${t("التنبيهات دي بتوصل للمشرفين والأدمن اللي عندهم صلاحية عرض سجلات الجميع، مرة واحدة لكل موظف في اليوم.")}</p>
+    <form id="alertCfgForm" class="form-grid">
+      <label class="perm-row" style="border:1px solid var(--line);border-radius:12px;padding:10px">
+        <input type="checkbox" name="enabled" ${cfg.enabled ? 'checked' : ''} />
+        <span><span class="perm-label">${t("تنبيه لو الموظف لسه مسجّلش حضور")}</span>
+        <span class="perm-desc">${t("بيتبعت للمشرفين بعد الوقت اللي تحطه.")}</span></span>
+      </label>
+      <label class="field"><span>${t("وقت التنبيه")}</span><input type="time" name="no_checkin_time" value="${esc(cfg.no_checkin_time)}" required /></label>
+      <label class="perm-row" style="border:1px solid var(--line);border-radius:12px;padding:10px">
+        <input type="checkbox" name="late_enabled" ${cfg.late_enabled ? 'checked' : ''} />
+        <span><span class="perm-label">${t("تنبيه لو الموظف اتأخر")}</span>
+        <span class="perm-desc">${t("بيتبعت أول ما يتسجل حضور متأخر أكتر من الحد.")}</span></span>
+      </label>
+      <label class="field"><span>${t("حد التأخير (دقيقة)")}</span><input name="late_after_min" inputmode="numeric" value="${cfg.late_after_min}" required /></label>
+      <button class="btn btn-primary" type="submit">${t("حفظ الإعدادات")}</button>
+    </form>`;
+
+  $('#alertCfgForm').onsubmit = async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    try {
+      await api('/api/admin/settings', {
+        method: 'POST',
+        body: {
+          alerts: {
+            enabled: f.elements.enabled.checked,
+            no_checkin_time: f.elements.no_checkin_time.value,
+            late_enabled: f.elements.late_enabled.checked,
+            late_after_min: Number(f.elements.late_after_min.value),
+          },
+        },
+      });
+      toast(t("تم حفظ الإعدادات"));
+    } catch (err) { toast(err.message, 'error'); }
   };
 }
 

@@ -3,6 +3,13 @@
    المفتاح في القاموس هو النص العربي، والقيمة هي الترجمة الإنجليزية. */
 /* قاموس الترجمة: المفتاح هو النص العربي، والقيمة هي الترجمة الإنجليزية */
 const EN = {
+ "التنبيهات دي بتوصل للمشرفين والأدمن اللي عندهم صلاحية عرض سجلات الجميع، مرة واحدة لكل موظف في اليوم.": "These alerts go to supervisors and admins who can view all records, once per employee per day.",
+ "تنبيه لو الموظف لسه مسجّلش حضور": "Alert when an employee has not checked in",
+ "بيتبعت للمشرفين بعد الوقت اللي تحطه.": "Sent to managers after the time you set.",
+ "وقت التنبيه": "Alert time",
+ "تنبيه لو الموظف اتأخر": "Alert when an employee is late",
+ "بيتبعت أول ما يتسجل حضور متأخر أكتر من الحد.": "Sent as soon as a check-in is later than the threshold.",
+ "حد التأخير (دقيقة)": "Lateness threshold (minutes)",
  "كلمة المرور المؤقتة": "Temporary password",
  "لازم تغيّر كلمة المرور الأول.": "You must change your password first.",
  "الأساسي": "Primary",

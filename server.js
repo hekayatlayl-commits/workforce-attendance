@@ -29,6 +29,10 @@ async function bootstrap() {
   setInterval(() => {
     checkOfflineShifts().catch((e) => console.error('offline check:', e.message));
   }, OFFLINE_CHECK_MS);
+  runAttendanceAlerts().catch((e) => console.error('alerts:', e.message));
+  setInterval(() => {
+    runAttendanceAlerts().catch((e) => console.error('alerts:', e.message));
+  }, 5 * 60 * 1000);
 }
 
 // أي مفتاح صلاحية جديد يتضاف للكتالوج بيتوزع على الحسابات اللي معاها الصلاحية الأم
@@ -780,14 +784,105 @@ app.post('/api/prefs', requireAuth, async (req, res) => {
   res.json({ ok: true });
 });
 
-app.get('/api/admin/settings', perms.requirePerm('admin.location.manage'), async (req, res) => {
+// ---------- تنبيهات المدير (مفيش حضور / تأخير) ----------
+async function alertSettings() {
+  return {
+    enabled: (await getSetting('alerts.enabled')) !== '0',
+    no_checkin_time: (await getSetting('alerts.no_checkin_time')) || '10:00',
+    late_enabled: (await getSetting('alerts.late_enabled')) !== '0',
+    late_after_min: Number(await getSetting('alerts.late_after_min')) || 15,
+  };
+}
+
+async function managerIds() {
+  const rows = await db.prepare(`SELECT DISTINCT up.user_id FROM user_permissions up
+    JOIN users u ON u.id = up.user_id
+    WHERE up.permission_key = 'admin.records.view_all' AND u.active = 1`).all();
+  return rows.map((r) => Number(r.user_id));
+}
+
+async function alertOnce(kind, userId, workDate) {
+  const info = await db.prepare(`INSERT INTO alert_log (kind, user_id, work_date, created_at) VALUES (?,?,?,?)
+    ON CONFLICT (kind, user_id, work_date) DO NOTHING`).run(kind, userId, workDate, nowIso());
+  return info.changes > 0;
+}
+
+/** فحص التنبيهات: بيشتغل كل شوية وبيسجّل تنبيه واحد لكل موظف في اليوم */
+async function runAttendanceAlerts() {
+  const cfg = await alertSettings();
+  if (!cfg.enabled) return 0;
+  const today = t.dayKey();
+  if (!t.isWorkDay(today)) return 0;
+  const nowHM = t.timeHM();
+  const managers = await managerIds();
+  if (!managers.length) return 0;
+  const staff = await db.prepare("SELECT id, name FROM users WHERE active = 1 AND role <> 'admin'").all();
+  let sent = 0;
+  for (const e of staff) {
+    const onLeave = await db.prepare(`SELECT 1 AS ok FROM leave_requests
+      WHERE user_id = ? AND status = 'approved' AND start_date <= ? AND end_date >= ?`).get(e.id, today, today);
+    if (onLeave) continue;
+    const rec = await db.prepare('SELECT check_in_at FROM attendance WHERE user_id = ? AND work_date = ?').get(e.id, today);
+
+    if (!rec && nowHM >= cfg.no_checkin_time && await alertOnce('no_checkin', e.id, today)) {
+      for (const m of managers) {
+        await notify(m, 'موظف لسه مسجّلش حضور',
+          `${e.name} لسه مسجّلش حضور النهاردة (المفروض قبل ${cfg.no_checkin_time}).`,
+          'Employee has not checked in',
+          `${e.name} has not checked in today (expected before ${cfg.no_checkin_time}).`);
+      }
+      sent += 1;
+    }
+
+    if (cfg.late_enabled && rec && rec.check_in_at) {
+      const late = t.lateMinutes(rec.check_in_at, WORK_START);
+      if (late >= cfg.late_after_min && await alertOnce('late', e.id, today)) {
+        for (const m of managers) {
+          await notify(m, 'موظف اتأخر النهاردة',
+            `${e.name} سجّل حضور متأخر ${late} دقيقة (الحد ${cfg.late_after_min} دقيقة).`,
+            'Employee was late today',
+            `${e.name} checked in ${late} minutes late (limit ${cfg.late_after_min}).`);
+        }
+        sent += 1;
+      }
+    }
+  }
+  return sent;
+}
+
+app.get('/api/admin/settings', perms.requireAnyPerm(['admin.location.manage', 'admin.settings.manage']), async (req, res) => {
   res.json({
     default_radius: Number(await getSetting('geofence.radius_m')) || DEFAULT_RADIUS_M,
     alert_audience: (await getSetting('alerts.audience')) || 'admins',
+    ...(await alertSettings()),
   });
 });
 
-app.post('/api/admin/settings', perms.requirePerm('admin.location.manage'), async (req, res) => {
+app.post('/api/admin/settings', perms.requireAnyPerm(['admin.location.manage', 'admin.settings.manage']), async (req, res) => {
+  if (req.body && req.body.alerts !== undefined) {
+    if (!(await perms.has(req.user.id, 'admin.settings.manage'))) {
+      return res.status(403).json({ error: 'مالكش صلاحية تعديل إعدادات التنبيهات.' });
+    }
+    const a = req.body.alerts || {};
+    const noCheckin = String(a.no_checkin_time || '').trim();
+    const lateAfter = Math.round(Number(a.late_after_min));
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(noCheckin)) return res.status(400).json({ error: 'وقت التنبيه لازم يكون بصيغة HH:MM.' });
+    if (!Number.isFinite(lateAfter) || lateAfter < 0 || lateAfter > 240) return res.status(400).json({ error: 'سماحية التأخير لازم تكون بين ٠ و٢٤٠ دقيقة.' });
+    const before = await alertSettings();
+    await setSetting('alerts.enabled', a.enabled ? '1' : '0');
+    await setSetting('alerts.no_checkin_time', noCheckin);
+    await setSetting('alerts.late_enabled', a.late_enabled ? '1' : '0');
+    await setSetting('alerts.late_after_min', String(lateAfter));
+    const after = await alertSettings();
+    await audit.record(req, {
+      action: 'settings.update', targetType: 'settings', targetName: null,
+      summaryAr: `عدّل إعدادات تنبيهات المدير: تنبيه عدم الحضور ${after.no_checkin_time} (${after.enabled ? 'مفعّل' : 'متوقف'})، حد التأخير ${after.late_after_min} دقيقة (${after.late_enabled ? 'مفعّل' : 'متوقف'})`,
+      summaryEn: `Changed manager alert settings: no-check-in alert at ${after.no_checkin_time} (${after.enabled ? 'on' : 'off'}), lateness threshold ${after.late_after_min} minutes (${after.late_enabled ? 'on' : 'off'})`,
+      details: { before, after },
+    });
+    return res.json({ ok: true, ...after });
+  }
+
   const radius = Math.round(Number(req.body?.default_radius));
   const audience = String(req.body?.alert_audience || 'admins');
   if (!Number.isFinite(radius) || radius < 20 || radius > 20000) {
