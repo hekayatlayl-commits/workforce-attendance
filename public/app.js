@@ -60,7 +60,6 @@ async function api(path, options = {}) {
   if (res.status === 401) { showLogin(); throw new Error(data.error || t("الجلسة منتهية")); }
   if (res.status === 403 && data.code === 'must_change_password') {
     if (state.me) state.me.must_change_password = true;
-    if (state.tab !== 'settings') { state.tab = 'settings'; render(); }
     throw new Error(data.error || t("لازم تغيّر كلمة المرور الأول."));
   }
   if (!res.ok) throw new Error(data.error || t("حصل خطأ، جرّب تاني."));
@@ -1360,11 +1359,18 @@ const LOADERS = {
 async function render() {
   clearInterval(state.clockTimer);
   const view = $('#view');
-  view.innerHTML = VIEWS[state.tab]();
+  const banner = state.me && state.me.must_change_password ? `
+    <div class="temp-banner" role="status">
+      <span>${t("لسه على الباسورد المؤقت — غيّره دلوقتي.")}</span>
+      <button class="btn btn-sm btn-outline" id="goChangePw">${t("تغيير الباسورد")}</button>
+    </div>` : '';
+  view.innerHTML = banner + VIEWS[state.tab]();
   $('#nav').innerHTML = navHtml();
   document.querySelectorAll('.nav-btn').forEach((b) => {
     b.onclick = () => { state.tab = b.dataset.tab; render(); };
   });
+  const goPw = $('#goChangePw');
+  if (goPw) goPw.onclick = () => { state.tab = 'settings'; render(); };
   $('#topDate').textContent = dayLabel(dayKeyToday());
   $('#userName').textContent = state.me.name;
   $('#avatar').textContent = state.me.name.trim().charAt(0);
@@ -1421,10 +1427,8 @@ async function showApp(user) {
   $('#authView').classList.add('hidden');
   $('#appView').classList.remove('hidden');
   state.me = user;
-  state.tab = user.must_change_password
-    ? 'settings'
-    : (canAny(['admin.employees.manage', 'admin.records.view_all', 'admin.requests.review', 'admin.permissions.manage', 'admin.overtime.approve'])
-      ? 'admin' : 'today');
+  state.tab = canAny(['admin.employees.manage', 'admin.records.view_all', 'admin.requests.review', 'admin.permissions.manage', 'admin.overtime.approve'])
+    ? 'admin' : 'today';
   await render();
   refreshBadge();
   clearInterval(state.badgeTimer);

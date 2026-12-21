@@ -140,16 +140,6 @@ app.use((req, res, next) => {
   next();
 });
 
-// بوابة إلزامية: أي حساب لسه على كلمة المرور المؤقتة ميقدرش يعمل أي حاجة غير تغييرها.
-// الفحص هنا على السيرفر، مش في الواجهة بس.
-const PW_CHANGE_ALLOWED = new Set(['/api/me', '/api/change-password', '/api/logout', '/api/logout-all', '/api/lang']);
-app.use((req, res, next) => {
-  if (!req.user || !req.user.must_change_password) return next();
-  if (!req.path.startsWith('/api/')) return next();
-  if (PW_CHANGE_ALLOWED.has(req.path)) return next();
-  return res.status(403).json({ error: 'لازم تغيّر كلمة المرور الأول قبل أي حاجة تانية.', code: 'must_change_password' });
-});
-
 function requireAuth(req, res, next) {
   if (!req.user) return res.status(401).json({ error: 'الجلسة منتهية، سجّل الدخول تاني.' });
   next();
@@ -276,6 +266,19 @@ app.post('/api/login', async (req, res) => {
     return res.status(401).json({ error: 'اسم المستخدم أو كلمة المرور غلط.' });
   }
   loginAttempts.delete(key);
+  if (user.must_change_password) {
+    const today = t.dayKey();
+    const seen = await db.prepare(`SELECT 1 AS ok FROM audit_log
+      WHERE action = 'password.temp_password_in_use' AND target_id = ? AND created_at >= ? LIMIT 1`)
+      .get(user.id, `${today}T00:00:00.000Z`);
+    if (!seen) {
+      await audit.record(req, {
+        action: 'password.temp_password_in_use', targetType: 'user', targetId: user.id, targetName: user.name,
+        summaryAr: `«${user.name}» دخل وهو لسه على كلمة المرور المؤقتة`,
+        summaryEn: `"${user.name}" signed in while still on the temporary password`,
+      });
+    }
+  }
   const token = newToken();
   const expires = new Date(Date.now() + SESSION_DAYS * 864e5).toISOString();
   await db.prepare('INSERT INTO sessions (token, user_id, created_at, expires_at) VALUES (?,?,?,?)')
