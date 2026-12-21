@@ -38,7 +38,14 @@ async function flagDefaultPasswords() {
 }
 
 async function backfillPermissions() {
-  const pairs = [['attendance.location_track', 'attendance.check_in'], ['admin.location.manage', 'admin.records.view_all']];
+  const pairs = [
+    ['attendance.location_track', 'attendance.check_in'],
+    ['admin.location.manage', 'admin.records.view_all'],
+    ['admin.reports.view', 'admin.records.view_all'],
+    ['admin.audit.view', 'admin.permissions.manage'],
+    ['admin.settings.manage', 'admin.records.view_all'],
+    ['admin.branches.manage', 'admin.location.manage'],
+  ];
   for (const [newKey, parentKey] of pairs) {
     await db.prepare(`INSERT INTO user_permissions (user_id, permission_key, granted_by, granted_at)
       SELECT user_id, ?, NULL, ? FROM user_permissions WHERE permission_key = ?
@@ -747,7 +754,7 @@ async function buildReport(userId, month) {
   return { user, month, days, summary };
 }
 
-app.get('/api/admin/report', perms.requirePerm('admin.records.view_all'), async (req, res) => {
+app.get('/api/admin/report', perms.requirePerm('admin.reports.view'), async (req, res) => {
   const month = MONTH_RE.test(String(req.query.month || '')) ? String(req.query.month) : t.monthKey();
   const userId = Number(req.query.user_id);
   if (!Number.isFinite(userId) || userId <= 0) return res.status(400).json({ error: 'اختار الموظف.' });
@@ -757,7 +764,7 @@ app.get('/api/admin/report', perms.requirePerm('admin.records.view_all'), async 
   res.json({ ...report, employees });
 });
 
-app.get('/api/admin/report.xlsx', perms.requirePerm('admin.records.view_all'), async (req, res) => {
+app.get('/api/admin/report.xlsx', perms.requirePerm('admin.reports.view'), async (req, res) => {
   const month = MONTH_RE.test(String(req.query.month || '')) ? String(req.query.month) : t.monthKey();
   const userId = Number(req.query.user_id);
   if (!Number.isFinite(userId) || userId <= 0) return res.status(400).json({ error: 'اختار الموظف.' });

@@ -376,7 +376,7 @@ function adminTabList() {
   if (can('admin.requests.review')) tabs.push(['requests', t("الطلبات")]);
   if (canAny(['admin.records.view_all', 'admin.overtime.approve'])) tabs.push(['records', t("السجلات")]);
   if (canAny(['admin.records.view_all', 'admin.location.manage'])) tabs.push(['location', t("الموقع")]);
-  if (can('admin.records.view_all')) tabs.push(['reports', t("التقارير")]);
+  if (can('admin.reports.view')) tabs.push(['reports', t("التقارير")]);
   if (can('admin.permissions.manage')) tabs.push(['permissions', t("الصلاحيات")]);
   return tabs;
 }

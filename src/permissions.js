@@ -17,6 +17,10 @@ const CATALOG = [
   { key: 'admin.overtime.approve', label: 'اعتماد العمل الإضافي', label_en: 'Approve overtime', scope: 'admin', description: 'يعتمد ساعات الإضافي في السجلات.', description_en: 'Approves overtime hours in the records.' },
   { key: 'admin.permissions.manage', label: 'إدارة الصلاحيات', label_en: 'Manage permissions', scope: 'admin', description: 'يمنح أو يسحب صلاحيات أي حساب.', description_en: 'Grants or revokes permissions for any account.' },
   { key: 'attendance.location_track', label: 'تتبّع الموقع أثناء الحضور', label_en: 'Location tracking while checked in', scope: 'employee', description: 'يبعت موقعه للسيرفر كل شوية وهو مسجّل حضور.', description_en: 'Sends the device location while checked in.' },
+  { key: 'admin.reports.view', label: 'عرض التقارير الشهرية', label_en: 'View monthly reports', scope: 'admin', description: 'يشوف كشوف الحضور الشهرية ويصدّرها Excel وPDF.', description_en: 'Views monthly attendance reports and exports them to Excel and PDF.' },
+  { key: 'admin.audit.view', label: 'عرض سجل التدقيق', label_en: 'View audit log', scope: 'admin', description: 'يشوف سجل كل التغييرات الإدارية.', description_en: 'Views the log of every admin change.' },
+  { key: 'admin.settings.manage', label: 'إدارة إعدادات الحضور', label_en: 'Manage attendance settings', scope: 'admin', description: 'يحدد مواعيد العمل وسماحية التأخير وقواعد الخصم والتنبيهات.', description_en: 'Sets work times, lateness grace, deduction rules and alerts.' },
+  { key: 'admin.branches.manage', label: 'إدارة الفروع', label_en: 'Manage branches', scope: 'admin', description: 'يضيف الفروع ويحدد مواقعها وأكواد QR.', description_en: 'Adds branches with their locations and QR codes.' },
   { key: 'admin.location.manage', label: 'إدارة نطاق العمل والموقع', label_en: 'Manage work area and location', scope: 'admin', description: 'يحدد مركز نطاق العمل ونصف القطر ويتابع المواقع.', description_en: 'Sets the work-area centre and radius, and follows locations.' },
 ];
 
