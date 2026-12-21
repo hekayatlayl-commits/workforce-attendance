@@ -230,7 +230,7 @@ async function monthSummary(userId, month) {
 
   let absent = 0;
   for (const day of t.monthDays(month)) {
-    if (day > today) break;
+    if (day >= today) break; // النهارده لسه مخلصش، مش بيتحسب غياب
     if (day < joined) continue;
     if (!t.isWorkDay(day)) continue;
     if (presentDates.has(day) || leaveSet.has(day)) continue;
@@ -915,15 +915,18 @@ async function buildReport(userId, month) {
   const leaveSet = await approvedLeaveDays(userId, month);
   const summary = await monthSummary(userId, month);
   const today = t.dayKey();
+  const joined = user.created_at ? t.dayKey(new Date(user.created_at)) : `${month}-01`;
   const days = [];
   for (const day of t.monthDays(month)) {
     if (day > today) continue;
+    if (day < joined) continue; // الأيام اللي قبل إنشاء الحساب مش غياب
     const rec = byDate.get(day);
     const workDay = t.isWorkDay(day);
     let status = 'weekend';
     if (workDay) {
       if (rec && rec.check_in_at) status = rec.check_out_at ? 'present' : 'open';
       else if (leaveSet.has(day)) status = 'leave';
+      else if (day === today) status = 'pending'; // اليوم لسه ما خلصش
       else status = 'absent';
     }
     const view = recordView(rec);
@@ -962,8 +965,8 @@ app.get('/api/admin/report.xlsx', perms.requirePerm('admin.reports.view'), async
   const en = req.lang === 'en';
   const L = (ar, enText) => (en ? enText : ar);
   const STATUS = {
-    ar: { present: 'حاضر', open: 'من غير انصراف', absent: 'غائب', leave: 'إجازة', weekend: 'راحة أسبوعية' },
-    en: { present: 'Present', open: 'No check-out', absent: 'Absent', leave: 'Leave', weekend: 'Weekend' },
+    ar: { present: 'حاضر', open: 'من غير انصراف', absent: 'غائب', leave: 'إجازة', weekend: 'راحة أسبوعية', pending: 'لسه مسجّلش' },
+    en: { present: 'Present', open: 'No check-out', absent: 'Absent', leave: 'Leave', weekend: 'Weekend', pending: 'Not yet' },
   }[en ? 'en' : 'ar'];
 
   const rows = [];

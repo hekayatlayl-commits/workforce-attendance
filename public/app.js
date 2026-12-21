@@ -12,6 +12,11 @@ const $ = (sel, root = document) => root.querySelector(sel);
 const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const pad = (n) => String(n).padStart(2, '0');
 
+/** تاريخ اليوم بصيغة YYYY-MM-DD في توقيت التطبيق (مش UTC) */
+function dayKeyToday() {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+}
+
 function monthNow() {
   const p = new Intl.DateTimeFormat('en-CA', { timeZone: TZ, year: 'numeric', month: '2-digit' }).format(new Date());
   return p.slice(0, 7);
@@ -87,7 +92,9 @@ function navHtml() {
   items.push(['profile', t("الملف"), ICONS.user]);
   items.push(['settings', t("الإعدادات"), ICONS.settings]);
   if (canAny(['admin.employees.manage', 'admin.records.view_all', 'admin.requests.review', 'admin.permissions.manage', 'admin.overtime.approve'])) items.push(['admin', t("الإدارة"), ICONS.admin]);
-  return items.map(([key, label, icon]) => `
+  const brand = `<div class="nav-brand"><span class="brand-logo">bc</span>
+      <span class="nav-brand-text"><b>${t("الحضور")}</b><span>Workforce</span></span></div>`;
+  return brand + items.map(([key, label, icon]) => `
     <button class="nav-btn ${state.tab === key ? 'active' : ''}" data-tab="${key}">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">${icon}</svg>
       <span>${label}</span>
@@ -405,7 +412,11 @@ function viewAdmin() {
 
 async function loadAdmin() {
   document.querySelectorAll('#adminTabs button').forEach((b) => {
-    b.onclick = () => { state.adminTab = b.dataset.atab; render(); };
+    b.onclick = () => {
+      if (state.adminTab === b.dataset.atab) return;
+      state.adminTab = b.dataset.atab;
+      render();
+    };
   });
   const body = $('#adminBody');
   if (state.adminTab === 'employees') return adminEmployees(body);
@@ -420,6 +431,7 @@ async function loadAdmin() {
 
 async function adminEmployees(body) {
   const data = await api('/api/admin/employees');
+  if (!body.isConnected) return;
   const employees = data.rows.filter((u) => u.role !== 'admin');
   const admins = data.rows.filter((u) => u.role === 'admin');
   body.innerHTML = `
@@ -476,7 +488,8 @@ async function adminEmployees(body) {
       <div class="grow"><div class="t1">${esc(u.name)}${u.is_primary ? ` <span class="pill blue"><span class="dot"></span>${t("الأساسي")}</span>` : ''}</div><div class="t2">${esc(u.username)} · ${esc(roleLabel(u.role))}</div></div></div></div>`).join('')}
   `;
 
-  $('#addEmpForm').onsubmit = async (e) => {
+  const addForm = $('#addEmpForm');
+  if (addForm) addForm.onsubmit = async (e) => {
     e.preventDefault();
     try {
       await api('/api/admin/employees', { method: 'POST', body: Object.fromEntries(new FormData(e.target)) });
@@ -1077,6 +1090,7 @@ function statusLabel(status) {
     absent: t("غائب"),
     leave: t("إجازة"),
     weekend: t("راحة أسبوعية"),
+    pending: t("لسه مسجّلش"),
   };
   return map[status] || status;
 }
@@ -1092,6 +1106,7 @@ function statusClass(status) {
 async function adminReport(body) {
   if (!state.reportMonth) state.reportMonth = monthNow();
   const data = await api(`/api/admin/report?user_id=${state.reportUser || 0}&month=${state.reportMonth}`).catch((err) => ({ error: err.message }));
+  if (!body.isConnected) return;
   if (data.error) {
     const employees = (await api('/api/admin/employees')).rows;
     state.reportUser = (employees.find((u) => u.active) || employees[0] || {}).id;
@@ -1188,6 +1203,7 @@ async function adminAudit(body) {
   const perPage = 40;
   const qs = new URLSearchParams({ group: state.auditGroup, q: state.auditQ, limit: String(perPage), offset: String(state.auditPage * perPage) });
   const data = await api(`/api/admin/audit?${qs.toString()}`).catch((err) => ({ error: err.message }));
+  if (!body.isConnected) return;
   if (data.error) { body.innerHTML = `<div class="empty">${esc(data.error)}</div>`; return; }
 
   const rows = data.rows.map((r) => {
@@ -1241,6 +1257,7 @@ async function adminAudit(body) {
 /* ---------------- إعدادات التنبيهات ---------------- */
 async function adminConfig(body) {
   const cfg = await api('/api/admin/settings').catch((err) => ({ error: err.message }));
+  if (!body.isConnected) return;
   if (cfg.error) { body.innerHTML = `<div class="empty">${esc(cfg.error)}</div>`; return; }
   body.innerHTML = `
     <p class="geo-note" style="text-align:right;margin:0 0 10px">${t("التنبيهات دي بتوصل للمشرفين والأدمن اللي عندهم صلاحية عرض سجلات الجميع، مرة واحدة لكل موظف في اليوم.")}</p>
@@ -1260,7 +1277,8 @@ async function adminConfig(body) {
       <button class="btn btn-primary" type="submit">${t("حفظ الإعدادات")}</button>
     </form>`;
 
-  $('#alertCfgForm').onsubmit = async (e) => {
+  const alertForm = $('#alertCfgForm');
+  if (alertForm) alertForm.onsubmit = async (e) => {
     e.preventDefault();
     const f = e.target;
     try {
@@ -1298,7 +1316,7 @@ async function render() {
   document.querySelectorAll('.nav-btn').forEach((b) => {
     b.onclick = () => { state.tab = b.dataset.tab; render(); };
   });
-  $('#topDate').textContent = dayLabel(new Date().toISOString().slice(0, 10));
+  $('#topDate').textContent = dayLabel(dayKeyToday());
   $('#userName').textContent = state.me.name;
   $('#avatar').textContent = state.me.name.trim().charAt(0);
   const firstName = String(state.me.name || '').trim().split(/\s+/)[0] || '';

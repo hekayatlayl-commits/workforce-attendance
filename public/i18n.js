@@ -3,6 +3,7 @@
    المفتاح في القاموس هو النص العربي، والقيمة هي الترجمة الإنجليزية. */
 /* قاموس الترجمة: المفتاح هو النص العربي، والقيمة هي الترجمة الإنجليزية */
 const EN = {
+ "الحضور": "Attendance",
  "التنبيهات دي بتوصل للمشرفين والأدمن اللي عندهم صلاحية عرض سجلات الجميع، مرة واحدة لكل موظف في اليوم.": "These alerts go to supervisors and admins who can view all records, once per employee per day.",
  "تنبيه لو الموظف لسه مسجّلش حضور": "Alert when an employee has not checked in",
  "بيتبعت للمشرفين بعد الوقت اللي تحطه.": "Sent to managers after the time you set.",
@@ -65,7 +66,8 @@ const EN = {
  "تم تسجيل الانصراف ": "Checked out at ",
  "حاضر من ": "Checked in at ",
  " · متأخر {1} دقيقة": " · {1} min late",
- "لسه مسجلتش حضور النهارده": "You have not checked in today",
+ "لسه مسجلتش حضور النهارده": "No check-in recorded today yet",
+ "لسه مسجّلش": "Not yet",
  "مالكش صلاحية تسجيل حضور أو انصراف. كلّم الأدمن.": "You do not have permission to check in or out. Ask your admin.",
  "مسجّل حضور {1}": "Checked in at {1}",
  "مسجّل انصراف {1}": "Checked out at {1}",
