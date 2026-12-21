@@ -6,6 +6,7 @@ const { hashPassword, verifyPassword, newToken } = require('./src/auth');
 const t = require('./src/time');
 const { seed } = require('./src/seed');
 const perms = require('./src/permissions');
+const audit = require('./src/audit');
 const { localize, leaveType } = require('./src/i18n');
 const { buildWorkbook } = require('./src/xlsx');
 
@@ -18,6 +19,7 @@ const COOKIE = 'wa_session';
 async function bootstrap() {
   await init();
   await perms.ensureCatalog();
+  await audit.ensure();
   await seed();
   await backfillPermissions();
   await flagDefaultPasswords();
@@ -277,6 +279,11 @@ app.post('/api/change-password', requireAuth, async (req, res) => {
   if (next.length < 8) return res.status(400).json({ error: 'كلمة المرور الجديدة لازم ٨ حروف على الأقل.' });
   await db.prepare('UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ?').run(hashPassword(next), req.user.id);
   await db.prepare('DELETE FROM sessions WHERE user_id = ? AND token <> ?').run(req.user.id, parseCookies(req)[COOKIE] || '');
+  await audit.record(req, {
+    action: 'password.change_self', targetType: 'user', targetId: req.user.id, targetName: req.user.name,
+    summaryAr: 'غيّر كلمة المرور بتاعته وسجّل خروج من باقي الأجهزة',
+    summaryEn: 'Changed their own password and signed out other devices',
+  });
   res.json({ ok: true, must_change_password: false });
 });
 
@@ -473,7 +480,13 @@ app.post('/api/admin/employees', perms.requirePerm('admin.employees.manage'), as
   }
   await notify(newId, 'أهلاً بيك في التطبيق', 'تم إنشاء حسابك. سجّل حضورك أول ما توصل.',
     'Welcome', 'Your account was created. Check in as soon as you arrive.');
-  res.status(201).json({ id: Number(info.lastInsertRowid) });
+  await audit.record(req, {
+    action: 'user.create', targetType: 'user', targetId: newId, targetName: name,
+    summaryAr: `أنشأ حساب «${name}» (${username}) بدور ${audit.roleAr(role)}`,
+    summaryEn: `Created account "${name}" (${username}) with role ${audit.roleEn(role)}`,
+    details: { username, role, permissions: await perms.listFor(newId) },
+  });
+  res.status(201).json({ id: newId });
 });
 
 app.patch('/api/admin/employees/:id', perms.requirePerm('admin.employees.manage'), async (req, res) => {
@@ -486,6 +499,12 @@ app.patch('/api/admin/employees/:id', perms.requirePerm('admin.employees.manage'
     if (user.id === req.user.id) return res.status(400).json({ error: 'مينفعش تغيّر لافتة دور حسابك إنت.' });
     await db.prepare('UPDATE users SET role = ? WHERE id = ?').run(req.body.role, id);
     await notify(id, 'تم تحديث دورك', 'الدور الجديد بيظهر في الملف الشخصي.', 'Your role label was updated', 'The new label appears on your profile.');
+    await audit.record(req, {
+      action: 'user.role_change', targetType: 'user', targetId: id, targetName: user.name,
+      summaryAr: `غيّر دور «${user.name}» من ${audit.roleAr(user.role)} إلى ${audit.roleAr(req.body.role)}`,
+      summaryEn: `Changed the role of "${user.name}" from ${audit.roleEn(user.role)} to ${audit.roleEn(req.body.role)}`,
+      details: { from: user.role, to: req.body.role },
+    });
   }
 
   if (typeof req.body?.active === 'boolean') {
@@ -499,18 +518,40 @@ app.patch('/api/admin/employees/:id', perms.requirePerm('admin.employees.manage'
     }
     await db.prepare('UPDATE users SET active = ? WHERE id = ?').run(req.body.active ? 1 : 0, id);
     if (!req.body.active) await db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
+    await audit.record(req, {
+      action: req.body.active ? 'user.enable' : 'user.disable', targetType: 'user', targetId: id, targetName: user.name,
+      summaryAr: `${req.body.active ? 'فعّل' : 'أوقف'} حساب «${user.name}»${req.body.active ? '' : ' وسجّل خروجه من كل الأجهزة'}`,
+      summaryEn: `${req.body.active ? 'Enabled' : 'Disabled'} the account of "${user.name}"${req.body.active ? '' : ' and signed them out everywhere'}`,
+    });
   }
 
   if (req.body?.password) {
     if (String(req.body.password).length < 8) return res.status(400).json({ error: 'كلمة المرور لازم ٨ حروف على الأقل.' });
     await db.prepare('UPDATE users SET password_hash = ?, must_change_password = 1 WHERE id = ?').run(hashPassword(req.body.password), id);
     await db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
+    await audit.record(req, {
+      action: 'user.password_reset', targetType: 'user', targetId: id, targetName: user.name,
+      summaryAr: `عيّن كلمة مرور جديدة لحساب «${user.name}» ولازم يغيّرها أول دخول`,
+      summaryEn: `Set a new password for "${user.name}"; they must change it on next sign-in`,
+    });
   }
 
+  const changed = [];
   for (const f of ['name', 'job_title', 'department', 'email', 'phone', 'employee_code']) {
     if (typeof req.body?.[f] === 'string') {
       await db.prepare(`UPDATE users SET ${f} = ? WHERE id = ?`).run(req.body[f].trim() || null, id);
+      changed.push(f);
     }
+  }
+  if (changed.length) {
+    const FIELDS_AR = { name: 'الاسم', job_title: 'المسمى الوظيفي', department: 'القسم', email: 'الإيميل', phone: 'الموبايل', employee_code: 'كود الموظف' };
+    const FIELDS_EN = { name: 'name', job_title: 'job title', department: 'department', email: 'email', phone: 'phone', employee_code: 'employee code' };
+    await audit.record(req, {
+      action: 'user.update', targetType: 'user', targetId: id, targetName: user.name,
+      summaryAr: `عدّل بيانات حساب «${user.name}»: ${changed.map((f) => FIELDS_AR[f]).join('، ')}`,
+      summaryEn: `Edited the profile of "${user.name}": ${changed.map((f) => FIELDS_EN[f]).join(', ')}`,
+      details: { fields: changed },
+    });
   }
   res.json({ ok: true });
 });
@@ -525,6 +566,12 @@ app.delete('/api/admin/employees/:id', perms.requirePerm('admin.employees.manage
       WHERE up.permission_key = 'admin.permissions.manage' AND u.active = 1 AND up.user_id <> ?`).get(id).c;
     if (others === 0) return res.status(400).json({ error: 'الحساب ده آخر واحد عنده صلاحية إدارة الصلاحيات.' });
   }
+  await audit.record(req, {
+    action: 'user.delete', targetType: 'user', targetId: id, targetName: user.name,
+    summaryAr: `حذف حساب «${user.name}» (${user.username}) نهائيًا — السجل ده بيفضل محفوظ`,
+    summaryEn: `Deleted the account "${user.name}" (${user.username}) permanently — this entry is kept`,
+    details: { username: user.username, role: user.role, employee_code: user.employee_code },
+  });
   await db.prepare('DELETE FROM users WHERE id = ?').run(id);
   res.json({ ok: true });
 });
@@ -655,6 +702,13 @@ app.post('/api/admin/permissions', perms.requirePerm('admin.permissions.manage')
   else await perms.revoke(userId, key);
   const label = (perms.CATALOG.find((p) => p.key === key) || {}).label || key;
   const permDef = perms.CATALOG.find((p) => p.key === key) || {};
+  await audit.record(req, {
+    action: granted ? 'permission.grant' : 'permission.revoke',
+    targetType: 'user', targetId: userId, targetName: target.name,
+    summaryAr: `${granted ? 'منح' : 'سحب'} صلاحية «${permDef.label || key}» ${granted ? 'لـ' : 'من'} «${target.name}»`,
+    summaryEn: `${granted ? 'Granted' : 'Revoked'} the permission "${permDef.label_en || key}" ${granted ? 'to' : 'from'} "${target.name}"`,
+    details: { key, granted, label_ar: permDef.label || key, label_en: permDef.label_en || key },
+  });
   await notify(userId,
     granted ? 'تم منحك صلاحية جديدة' : 'تم سحب صلاحية من حسابك',
     (req.lang === 'en' ? permDef.label_en : permDef.label) || label,
@@ -710,8 +764,18 @@ app.post('/api/admin/settings', perms.requirePerm('admin.location.manage'), asyn
     return res.status(400).json({ error: 'نصف القطر لازم يكون بين ٢٠ و٢٠٠٠٠ متر.' });
   }
   if (!['admins', 'both'].includes(audience)) return res.status(400).json({ error: 'الإجراء غير معروف.' });
+  const oldRadius = Number(await getSetting('geofence.radius_m')) || DEFAULT_RADIUS_M;
+  const oldAudience = (await getSetting('alerts.audience')) || 'admins';
   await setSetting('geofence.radius_m', radius);
   await setSetting('alerts.audience', audience);
+  if (oldRadius !== radius || oldAudience !== audience) {
+    await audit.record(req, {
+      action: 'settings.update', targetType: 'settings', targetId: null, targetName: null,
+      summaryAr: `عدّل إعدادات الحضور: نطاق العمل ${oldRadius}م ← ${radius}م، مستقبل التنبيهات ${oldAudience === 'both' ? 'الأدمن والموظف' : 'الأدمن بس'} ← ${audience === 'both' ? 'الأدمن والموظف' : 'الأدمن بس'}`,
+      summaryEn: `Changed attendance settings: work radius ${oldRadius}m to ${radius}m, alert audience ${oldAudience === 'both' ? 'admins and employee' : 'admins only'} to ${audience === 'both' ? 'admins and employee' : 'admins only'}`,
+      details: { from: { radius: oldRadius, audience: oldAudience }, to: { radius, audience } },
+    });
+  }
   res.json({ ok: true, default_radius: radius, alert_audience: audience });
 });
 
@@ -1050,6 +1114,12 @@ app.post('/api/admin/work-areas', perms.requirePerm('admin.location.manage'), as
     await setSetting('geofence.lat', lat);
     await setSetting('geofence.lng', lng);
     await setSetting('geofence.radius_m', radius);
+    await audit.record(req, {
+      action: 'settings.update', targetType: 'settings', targetName: null,
+      summaryAr: `حدّد نطاق العمل العام على ${lat.toFixed(5)}, ${lng.toFixed(5)} بنصف قطر ${radius} متر`,
+      summaryEn: `Set the default work area to ${lat.toFixed(5)}, ${lng.toFixed(5)} with a ${radius} metre radius`,
+      details: { lat, lng, radius_m: radius, scope: 'default' },
+    });
     return res.json({ ok: true, default_area: await siteArea() });
   }
   const userId = Number(target);
@@ -1058,12 +1128,35 @@ app.post('/api/admin/work-areas', perms.requirePerm('admin.location.manage'), as
   await db.prepare(`INSERT INTO work_areas (user_id, lat, lng, radius_m, updated_at) VALUES (?,?,?,?,?)
     ON CONFLICT (user_id) DO UPDATE SET lat = excluded.lat, lng = excluded.lng, radius_m = excluded.radius_m, updated_at = excluded.updated_at`)
     .run(userId, lat, lng, radius, new Date().toISOString());
+  await audit.record(req, {
+    action: 'settings.update', targetType: 'user', targetId: userId, targetName: target_user.name,
+    summaryAr: `خصّص نطاق عمل لـ «${target_user.name}» على ${lat.toFixed(5)}, ${lng.toFixed(5)} بنصف قطر ${radius} متر`,
+    summaryEn: `Set a custom work area for "${target_user.name}" at ${lat.toFixed(5)}, ${lng.toFixed(5)} with a ${radius} metre radius`,
+    details: { lat, lng, radius_m: radius, scope: 'user' },
+  });
   res.json({ ok: true, area: await areaFor(userId) });
 });
 
 app.delete('/api/admin/work-areas/:userId', perms.requirePerm('admin.location.manage'), async (req, res) => {
-  await db.prepare('DELETE FROM work_areas WHERE user_id = ?').run(Number(req.params.userId));
+  const uid = Number(req.params.userId);
+  const target = await db.prepare('SELECT id, name FROM users WHERE id = ?').get(uid);
+  await db.prepare('DELETE FROM work_areas WHERE user_id = ?').run(uid);
+  await audit.record(req, {
+    action: 'settings.update', targetType: 'user', targetId: uid, targetName: target ? target.name : null,
+    summaryAr: `شال نطاق العمل المخصص ${target ? `لـ «${target.name}»` : ''} ورجّعه للنطاق العام`,
+    summaryEn: `Removed the custom work area${target ? ` for "${target.name}"` : ''} and fell back to the default`,
+    details: { scope: 'user', cleared: true },
+  });
   res.json({ ok: true });
+});
+
+// ---------- سجل التدقيق (Audit log) ----------
+app.get('/api/admin/audit', perms.requirePerm('admin.audit.view'), async (req, res) => {
+  const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 50));
+  const offset = Math.max(0, Number(req.query.offset) || 0);
+  const group = String(req.query.group || 'all').trim();
+  const q = String(req.query.q || '').trim().slice(0, 80);
+  res.json(await audit.list({ limit, offset, group, q }));
 });
 
 // SPA fallback

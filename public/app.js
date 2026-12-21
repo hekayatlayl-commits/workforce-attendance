@@ -4,6 +4,7 @@ const TZ = 'Africa/Cairo';
 const state = {
   me: null, tab: 'today', month: monthNow(), notifUnread: 0,
   adminTab: 'employees', adminEmployeeId: null, adminMonth: monthNow(),
+  auditGroup: 'all', auditQ: '', auditPage: 0,
   clockTimer: null,
 };
 
@@ -377,6 +378,7 @@ function adminTabList() {
   if (canAny(['admin.records.view_all', 'admin.overtime.approve'])) tabs.push(['records', t("السجلات")]);
   if (canAny(['admin.records.view_all', 'admin.location.manage'])) tabs.push(['location', t("الموقع")]);
   if (can('admin.reports.view')) tabs.push(['reports', t("التقارير")]);
+  if (can('admin.audit.view')) tabs.push(['audit', t("سجل التدقيق")]);
   if (can('admin.permissions.manage')) tabs.push(['permissions', t("الصلاحيات")]);
   return tabs;
 }
@@ -403,6 +405,7 @@ async function loadAdmin() {
   if (state.adminTab === 'employees') return adminEmployees(body);
   if (state.adminTab === 'requests') return adminRequests(body);
   if (state.adminTab === 'reports') return adminReport(body);
+  if (state.adminTab === 'audit') return adminAudit(body);
   if (state.adminTab === 'location') return adminLocation(body);
   if (state.adminTab === 'permissions') return adminPermissions(body);
   return adminRecords(body);
@@ -1142,6 +1145,89 @@ async function adminReport(body) {
   $('#repUser').onchange = (e) => { state.reportUser = Number(e.target.value); render(); };
   $('#repMonth').onchange = (e) => { state.reportMonth = e.target.value || monthNow(); render(); };
   $('#repPdf').onclick = () => window.print();
+}
+
+
+/* ---------------- سجل التدقيق ---------------- */
+const AUDIT_GROUP_LABELS = {
+  all: 'الكل', user: 'الحسابات', permission: 'الصلاحيات', password: 'كلمة المرور', settings: 'الإعدادات',
+};
+const AUDIT_ACTION = {
+  'user.create': ['إنشاء حساب', 'ok'],
+  'user.delete': ['حذف حساب', 'red'],
+  'user.role_change': ['تغيير دور', 'amber'],
+  'user.enable': ['تفعيل حساب', 'ok'],
+  'user.disable': ['إيقاف حساب', 'red'],
+  'user.password_reset': ['تعيين كلمة مرور', 'amber'],
+  'user.update': ['تعديل بيانات', 'grey'],
+  'permission.grant': ['منح صلاحية', 'ok'],
+  'permission.revoke': ['سحب صلاحية', 'red'],
+  'password.change_self': ['تغيير كلمة المرور', 'grey'],
+  'settings.update': ['تعديل إعدادات', 'blue'],
+};
+
+function auditWhen(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  const date = new Intl.DateTimeFormat(locale(), { day: '2-digit', month: 'short', year: 'numeric', timeZone: TZ }).format(d);
+  const time = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hour12: false, timeZone: TZ }).format(d);
+  return { date, time };
+}
+
+async function adminAudit(body) {
+  if (!state.auditGroup) state.auditGroup = 'all';
+  if (!state.auditQ) state.auditQ = '';
+  if (!state.auditPage) state.auditPage = 0;
+  const perPage = 40;
+  const qs = new URLSearchParams({ group: state.auditGroup, q: state.auditQ, limit: String(perPage), offset: String(state.auditPage * perPage) });
+  const data = await api(`/api/admin/audit?${qs.toString()}`).catch((err) => ({ error: err.message }));
+  if (data.error) { body.innerHTML = `<div class="empty">${esc(data.error)}</div>`; return; }
+
+  const rows = data.rows.map((r) => {
+    const meta = AUDIT_ACTION[r.action] || [r.action, 'grey'];
+    const when = auditWhen(r.at);
+    const text = I18N.getLang() === 'en' ? r.summary_en : r.summary_ar;
+    return `
+      <div class="audit-row">
+        <div class="audit-top">
+          <span class="pill ${meta[1]}"><span class="dot"></span>${t(meta[0])}</span>
+          <span class="audit-when">${esc(when.date)} · ${esc(when.time)}</span>
+        </div>
+        <div class="audit-text">${esc(text)}</div>
+        <div class="audit-by">${t("بواسطة")} <b>${esc(r.actor)}</b>${r.actor_username && r.actor_username !== 'system' ? ` · ${esc(r.actor_username)}` : ''}</div>
+      </div>`;
+  }).join('');
+
+  const groups = [{ group: 'all', count: data.groups.reduce((n, g) => n + g.count, 0) }]
+    .concat(data.groups.filter((g) => AUDIT_GROUP_LABELS[g.group]));
+  const pages = Math.max(1, Math.ceil(data.total / perPage));
+
+  body.innerHTML = `
+    <p class="geo-note" style="text-align:right;margin:0 0 10px">${t("كل تغيير إداري بيتسجل هنا تلقائيًا: مين عمله وإمتى. السجل مش بيتمسح حتى لو الحساب اتحذف.")}</p>
+    <div class="audit-filters">
+      <input id="auditQ" class="audit-search" placeholder="${t("دوّر باسم أو بتفصيلة…")}" value="${esc(state.auditQ)}" />
+      <select id="auditGroup">
+        ${groups.map((g) => `<option value="${esc(g.group)}" ${state.auditGroup === g.group ? 'selected' : ''}>${t(AUDIT_GROUP_LABELS[g.group] || g.group)} (${g.count})</option>`).join('')}
+      </select>
+    </div>
+    <div class="audit-list">${rows || `<div class="empty">${t("مفيش أحداث مطابقة.")}</div>`}</div>
+    <div class="audit-pager">
+      <span>${data.total} ${t("حدث")}</span>
+      <div style="display:flex;gap:8px">
+        <button class="btn btn-outline btn-sm" id="auditPrev" ${state.auditPage === 0 ? 'disabled' : ''}>${t("الأحدث")}</button>
+        <button class="btn btn-outline btn-sm" id="auditNext" ${state.auditPage + 1 >= pages ? 'disabled' : ''}>${t("الأقدم")}</button>
+      </div>
+    </div>`;
+
+  $('#auditGroup').onchange = (e) => { state.auditGroup = e.target.value; state.auditPage = 0; render(); };
+  $('#auditPrev').onclick = () => { state.auditPage = Math.max(0, state.auditPage - 1); render(); };
+  $('#auditNext').onclick = () => { state.auditPage += 1; render(); };
+  let timer = null;
+  $('#auditQ').oninput = (e) => {
+    clearTimeout(timer);
+    const v = e.target.value;
+    timer = setTimeout(() => { state.auditQ = v; state.auditPage = 0; render(); }, 400);
+  };
 }
 
 /* ---------------- router ---------------- */
