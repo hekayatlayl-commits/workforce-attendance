@@ -179,36 +179,55 @@ async function loadToday() {
   await syncTracking();
 }
 
+const GEO_TIMEOUT_MS = 12000;
+const GEO_REUSE_MS = 45000;
+
 function getPosition() {
+  // لو التتبّع شغال وماسك موقع حديث، بنستخدمه بدل ما نطلب من المتصفح تاني
+  // (طلب تاني والـ watch شغال ممكن يعلّق على بعض المتصفحات).
+  if (track && track.last && track.at && Date.now() - track.at < GEO_REUSE_MS) {
+    return Promise.resolve({ lat: track.last.lat, lng: track.last.lng, accuracy: track.last.accuracy });
+  }
   return new Promise((resolve, reject) => {
     if (!navigator.geolocation) return reject(new Error(t("المتصفح مش بيدعم تحديد الموقع.")));
+    let done = false;
+    const finish = (fn, value) => { if (done) return; done = true; clearTimeout(timer); fn(value); };
+    // ساعة أمان: لو المتصفح ما ردّش خالص (زي لما المستخدم يسيب نافذة السماح مفتوحة)
+    // بنفكّ الزرار وبنديله رسالة، عشان الشاشة ما تعلّقش أبدًا.
+    const timer = setTimeout(() => finish(reject, new Error(t("المتصفح ما ردّش على طلب اللوكيشن. افتح اللوكيشن وجرّب تاني."))), GEO_TIMEOUT_MS + 3000);
     navigator.geolocation.getCurrentPosition(
-      (pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: pos.coords.accuracy }),
-      (err) => reject(new Error(err.code === 1
+      (pos) => finish(resolve, { lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: pos.coords.accuracy }),
+      (err) => finish(reject, new Error(err.code === 1
         ? t("لازم تسمح للمتصفح بالوصول للوكيشن عشان نقدر نسجّل.")
         : t("مش قادرين نحدد مكانك. جرّب تاني في مكان مفتوح."))),
-      { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 },
+      { enableHighAccuracy: true, timeout: GEO_TIMEOUT_MS, maximumAge: 30000 },
     );
   });
 }
 
 async function punch(kind, btn) {
+  if (btn.dataset.busy === '1') return;
+  btn.dataset.busy = '1';
   const original = btn.textContent;
   btn.disabled = true;
   btn.textContent = t("بنجيب اللوكيشن…");
+  let saved = false;
   try {
     const geo = await getPosition();
     btn.textContent = t("بنحفظ…");
     const res = await api(`/api/${kind === 'in' ? 'check-in' : 'check-out'}`, { method: 'POST', body: geo });
+    saved = true;
     toast(kind === 'in' ? t("تم تسجيل حضورك") : t("تم تسجيل انصرافك"));
     if (kind === 'in') startTracking(); else stopTracking();
     if (kind === 'in' && res.late_minutes > 0) toast(t("سجّلت متأخر {1} دقيقة", { p1: (res.late_minutes) }), 'error');
-    await loadToday();
-    refreshBadge();
   } catch (err) {
     toast(err.message, 'error');
-    btn.disabled = false;
-    btn.textContent = original;
+  } finally {
+    delete btn.dataset.busy;
+    if (!saved) { btn.disabled = false; btn.textContent = original; }
+  }
+  if (saved) {
+    try { await loadToday(); refreshBadge(); } catch (e) { /* الشاشة هتتحدث في الريندر اللي بعدها */ }
   }
 }
 
@@ -812,6 +831,7 @@ async function sendPing(pos) {
 }
 
 function onTrackPosition(pos) {
+  track.at = Date.now();
   const p = { lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: pos.coords.accuracy };
   const moved = track.last ? metersBetween(track.last, p) : Infinity;
   track.last = p;
