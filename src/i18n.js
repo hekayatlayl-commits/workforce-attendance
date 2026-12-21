@@ -1,6 +1,9 @@
 'use strict';
 // ترجمة رسائل السيرفر: المفتاح هو النص العربي، والقيمة هي الترجمة الإنجليزية.
 const EN = {
+  'الحساب الأساسي مينفعش يتغيّر دوره أو يتوقف أو تتغيّر كلمة مروره من هنا.': 'The primary account cannot be demoted, disabled, or have its password reset here.',
+  'الحساب الأساسي مينفعش يتحذف.': 'The primary account cannot be deleted.',
+  'مينفعش تسحب إدارة الصلاحيات من الحساب الأساسي.': 'You cannot remove permission management from the primary account.',
   'الجلسة منتهية، سجّل الدخول تاني.': 'Your session has expired, sign in again.',
   'اسم المستخدم أو كلمة المرور غلط.': 'Wrong username or password.',
   'اكتب اسم المستخدم وكلمة المرور.': 'Enter your username and password.',

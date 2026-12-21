@@ -23,6 +23,7 @@ async function bootstrap() {
   await seed();
   await backfillPermissions();
   await flagDefaultPasswords();
+  await ensurePrimaryAdmin();
   setInterval(() => {
     checkOfflineShifts().catch((e) => console.error('offline check:', e.message));
   }, OFFLINE_CHECK_MS);
@@ -37,6 +38,14 @@ async function flagDefaultPasswords() {
       await db.prepare('UPDATE users SET must_change_password = 1 WHERE id = ?').run(row.id);
     }
   }
+}
+
+// الحساب الأساسي (أول أدمن) محدش يقدر يحذفه أو يوقفه أو يغيّر باسورده من شاشة الإدارة
+async function ensurePrimaryAdmin() {
+  const existing = await db.prepare('SELECT id FROM users WHERE is_primary = 1 LIMIT 1').get();
+  if (existing) return;
+  const first = await db.prepare("SELECT id FROM users WHERE role = 'admin' ORDER BY id LIMIT 1").get();
+  if (first) await db.prepare('UPDATE users SET is_primary = 1 WHERE id = ?').run(first.id);
 }
 
 async function backfillPermissions() {
@@ -89,6 +98,7 @@ async function publicUser(u) {
     department: u.department, email: u.email, phone: u.phone, active: !!u.active,
     lang: u.lang || 'ar',
     must_change_password: !!u.must_change_password,
+    is_primary: !!u.is_primary,
     prefs: {
       notify_requests: u.notify_requests === undefined ? true : !!u.notify_requests,
       notify_geofence: u.notify_geofence === undefined ? true : !!u.notify_geofence,
@@ -462,8 +472,8 @@ app.post('/api/admin/employees', perms.requirePerm('admin.employees.manage'), as
   }
   // مفيش تسجيل ذاتي في التطبيق خالص: الحسابات بتتعمل من شاشة الإدارة بس.
   const role = ['admin', 'supervisor', 'employee'].includes(req.body?.role) ? req.body.role : 'employee';
-  const info = await db.prepare(`INSERT INTO users (name, username, password_hash, role, employee_code, job_title, department, email, phone, active, created_at)
-    VALUES (?,?,?,?,?,?,?,?,?, 1, ?)`).run(
+  const info = await db.prepare(`INSERT INTO users (name, username, password_hash, role, employee_code, job_title, department, email, phone, active, must_change_password, created_at)
+    VALUES (?,?,?,?,?,?,?,?,?, 1, 1, ?)`).run(
     name, username, hashPassword(password), role,
     String(req.body?.employee_code || '').trim() || null,
     String(req.body?.job_title || '').trim() || null,
@@ -493,6 +503,10 @@ app.patch('/api/admin/employees/:id', perms.requirePerm('admin.employees.manage'
   const id = Number(req.params.id);
   const user = await db.prepare('SELECT * FROM users WHERE id = ?').get(id);
   if (!user) return res.status(404).json({ error: 'الحساب مش موجود.' });
+
+  if (user.is_primary && ((req.body?.role && req.body.role !== user.role) || req.body?.active === false || req.body?.password)) {
+    return res.status(400).json({ error: 'الحساب الأساسي مينفعش يتغيّر دوره أو يتوقف أو تتغيّر كلمة مروره من هنا.' });
+  }
 
   if (req.body?.role && req.body.role !== user.role) {
     if (!['admin', 'supervisor', 'employee'].includes(req.body.role)) return res.status(400).json({ error: 'الدور غير معروف.' });
@@ -561,6 +575,7 @@ app.delete('/api/admin/employees/:id', perms.requirePerm('admin.employees.manage
   const user = await db.prepare('SELECT * FROM users WHERE id = ?').get(id);
   if (!user) return res.status(404).json({ error: 'الحساب مش موجود.' });
   if (user.id === req.user.id) return res.status(400).json({ error: 'مينفعش تحذف حسابك إنت.' });
+  if (user.is_primary) return res.status(400).json({ error: 'الحساب الأساسي مينفعش يتحذف.' });
   if (await perms.has(id, 'admin.permissions.manage')) {
     const others = await db.prepare(`SELECT COUNT(*) AS c FROM user_permissions up JOIN users u ON u.id = up.user_id
       WHERE up.permission_key = 'admin.permissions.manage' AND u.active = 1 AND up.user_id <> ?`).get(id).c;
@@ -691,6 +706,9 @@ app.post('/api/admin/permissions', perms.requirePerm('admin.permissions.manage')
   const target = await db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
   if (!target) return res.status(404).json({ error: 'الحساب مش موجود.' });
 
+  if (!granted && key === 'admin.permissions.manage' && target.is_primary) {
+    return res.status(400).json({ error: 'مينفعش تسحب إدارة الصلاحيات من الحساب الأساسي.' });
+  }
   if (!granted && key === 'admin.permissions.manage') {
     if (userId === req.user.id) return res.status(400).json({ error: 'مينفعش تسحب من نفسك صلاحية إدارة الصلاحيات.' });
     const holders = await db.prepare(`SELECT COUNT(*) AS c FROM user_permissions up JOIN users u ON u.id = up.user_id

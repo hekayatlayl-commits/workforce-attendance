@@ -466,7 +466,7 @@ async function adminEmployees(body) {
     </div>
     <div class="section-label">${t("حسابات إدارية (")}${admins.length})</div>
     ${admins.map((u) => `<div class="emp-item"><div class="emp-top"><div class="avatar">${esc(u.name.trim().charAt(0))}</div>
-      <div class="grow"><div class="t1">${esc(u.name)}</div><div class="t2">${esc(u.username)} · ${esc(roleLabel(u.role))}</div></div></div></div>`).join('')}
+      <div class="grow"><div class="t1">${esc(u.name)}${u.is_primary ? ` <span class="pill blue"><span class="dot"></span>${t("الأساسي")}</span>` : ''}</div><div class="t2">${esc(u.username)} · ${esc(roleLabel(u.role))}</div></div></div></div>`).join('')}
   `;
 
   $('#addEmpForm').onsubmit = async (e) => {
