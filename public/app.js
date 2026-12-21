@@ -1078,7 +1078,8 @@ async function render() {
   $('#topDate').textContent = dayLabel(new Date().toISOString().slice(0, 10));
   $('#userName').textContent = state.me.name;
   $('#avatar').textContent = state.me.name.trim().charAt(0);
-  $('#greeting').textContent = state.me.role === 'admin' ? t("أهلاً يا مدير") : (state.me.role === 'supervisor' ? t("أهلاً يا مشرف") : t("أهلاً بيك"));
+  const firstName = String(state.me.name || '').trim().split(/\s+/)[0] || '';
+  $('#greeting').textContent = t("أهلاً {1}", { p1: firstName });
   if (state.tab === 'today') startClock();
   try {
     await LOADERS[state.tab]();

@@ -226,7 +226,8 @@ const EN = {
  "لازم تغيّر كلمة المرور قبل ما تبدأ.": "You must change your password before you start.",
  "تسجيل الخروج من كل الأجهزة": "Sign out everywhere",
  "تم تسجيل الخروج من كل الأجهزة": "Signed out on every device",
- "كل الجلسات على كل الأجهزة هتتقفل، وهتحتاج تسجّل دخول تاني.": "All sessions on every device will be closed and you will need to sign in again."
+ "كل الجلسات على كل الأجهزة هتتقفل، وهتحتاج تسجّل دخول تاني.": "All sessions on every device will be closed and you will need to sign in again.",
+ "أهلاً {1}": "Hi {1}"
 };
 
 const LANG_KEY = 'wa_lang';
