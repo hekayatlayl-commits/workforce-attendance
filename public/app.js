@@ -18,12 +18,12 @@ function monthNow() {
 
 function monthLabel(month) {
   const [y, m] = month.split('-').map(Number);
-  return new Intl.DateTimeFormat('ar-EG-u-nu-latn', { month: 'long', year: 'numeric' }).format(new Date(Date.UTC(y, m - 1, 2)));
+  return new Intl.DateTimeFormat(locale(), { month: 'long', year: 'numeric' }).format(new Date(Date.UTC(y, m - 1, 2)));
 }
 
 function dayLabel(dateKey) {
   const [y, m, d] = dateKey.split('-').map(Number);
-  return new Intl.DateTimeFormat('ar-EG-u-nu-latn', { weekday: 'long', day: 'numeric', month: 'long' })
+  return new Intl.DateTimeFormat(locale(), { weekday: 'long', day: 'numeric', month: 'long' })
     .format(new Date(Date.UTC(y, m - 1, d, 12)));
 }
 
@@ -44,15 +44,15 @@ function toast(msg, kind = 'ok') {
 
 async function api(path, options = {}) {
   const res = await fetch(path, {
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', 'X-Lang': (window.I18N ? I18N.getLang() : 'ar') },
     credentials: 'same-origin',
     ...options,
     body: options.body ? JSON.stringify(options.body) : undefined,
   });
   let data = {};
   try { data = await res.json(); } catch (e) { /* ignore */ }
-  if (res.status === 401) { showLogin(); throw new Error(data.error || 'الجلسة منتهية'); }
-  if (!res.ok) throw new Error(data.error || 'حصل خطأ، جرّب تاني.');
+  if (res.status === 401) { showLogin(); throw new Error(data.error || t("الجلسة منتهية")); }
+  if (!res.ok) throw new Error(data.error || t("حصل خطأ، جرّب تاني."));
   return data;
 }
 
@@ -64,6 +64,7 @@ const ICONS = {
   user: '<circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6 8-6s8 2 8 6"/>',
   admin: '<path d="M12 3l8 4v5c0 5-3.4 8.3-8 9-4.6-.7-8-4-8-9V7l8-4z"/><path d="M9 12l2 2 4-4"/>',
   geo: '<path d="M12 21s7-6.3 7-11a7 7 0 1 0-14 0c0 4.7 7 11 7 11z"/><circle cx="12" cy="10" r="2.6"/>',
+  settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
 };
 
 function can(key) {
@@ -73,12 +74,13 @@ function canAny(keys) { return keys.some(can); }
 
 function navHtml() {
   const items = [];
-  if (canAny(['attendance.check_in', 'attendance.check_out'])) items.push(['today', 'اليوم', ICONS.today]);
-  if (can('attendance.history_own')) items.push(['history', 'السجل', ICONS.history]);
-  if (canAny(['leave.submit', 'correction.submit'])) items.push(['leave', 'الإجازات', ICONS.leave]);
-  items.push(['notifications', 'الإشعارات', ICONS.bell]);
-  items.push(['profile', 'الملف', ICONS.user]);
-  if (canAny(['admin.employees.manage', 'admin.records.view_all', 'admin.requests.review', 'admin.permissions.manage', 'admin.overtime.approve'])) items.push(['admin', 'الإدارة', ICONS.admin]);
+  if (canAny(['attendance.check_in', 'attendance.check_out'])) items.push(['today', t("اليوم"), ICONS.today]);
+  if (can('attendance.history_own')) items.push(['history', t("السجل"), ICONS.history]);
+  if (canAny(['leave.submit', 'correction.submit'])) items.push(['leave', t("الإجازات"), ICONS.leave]);
+  items.push(['notifications', t("الإشعارات"), ICONS.bell]);
+  items.push(['profile', t("الملف"), ICONS.user]);
+  items.push(['settings', t("الإعدادات"), ICONS.settings]);
+  if (canAny(['admin.employees.manage', 'admin.records.view_all', 'admin.requests.review', 'admin.permissions.manage', 'admin.overtime.approve'])) items.push(['admin', t("الإدارة"), ICONS.admin]);
   return items.map(([key, label, icon]) => `
     <button class="nav-btn ${state.tab === key ? 'active' : ''}" data-tab="${key}">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round">${icon}</svg>
@@ -87,18 +89,20 @@ function navHtml() {
     </button>`).join('');
 }
 
-const ROLE_LABELS = { admin: 'أدمن', supervisor: 'مشرف', employee: 'موظف' };
-function roleLabel(role) { return ROLE_LABELS[role] || role; }
+function roleLabel(role) {
+  const map = { admin: t("أدمن"), supervisor: t("مشرف"), employee: t("موظف") };
+  return map[role] || role;
+}
 
 function statusChip(status) {
   const map = {
-    present: ['حاضر', ''],
-    open: ['مسجّل حضور', 'blue'],
-    absent: ['غايب', 'red'],
-    pending: ['قيد المراجعة', 'amber'],
-    approved: ['معتمد', ''],
-    rejected: ['مرفوض', 'red'],
-    late: ['متأخر', 'amber'],
+    present: [t("حاضر"), ''],
+    open: [t("مسجّل حضور"), 'blue'],
+    absent: [t("غايب"), 'red'],
+    pending: [t("قيد المراجعة"), 'amber'],
+    approved: [t("معتمد"), ''],
+    rejected: [t("مرفوض"), 'red'],
+    late: [t("متأخر"), 'amber'],
   };
   const [label, cls] = map[status] || [status, 'grey'];
   return `<span class="pill ${cls}"><span class="dot"></span>${esc(label)}</span>`;
@@ -107,12 +111,12 @@ function statusChip(status) {
 function summaryHtml(s) {
   return `
     <div class="summary-grid">
-      <div class="sum-item"><div class="v">${s.present_days}</div><div class="k">حاضر</div></div>
-      <div class="sum-item red"><div class="v">${s.absent_days}</div><div class="k">غائب</div></div>
-      <div class="sum-item blue"><div class="v">${s.leave_days}</div><div class="k">في إجازة</div></div>
-      <div class="sum-item amber"><div class="v">${s.late_days}</div><div class="k">متأخر</div></div>
-      <div class="sum-item"><div class="v">${fmtHours(s.net_hours)}</div><div class="k">صافي العمل</div></div>
-      <div class="sum-item"><div class="v">${fmtHours(s.overtime_approved_hours)}</div><div class="k">عمل إضافي معتمد</div></div>
+      <div class="sum-item"><div class="v">${s.present_days}</div><div class="k">${t("حاضر")}</div></div>
+      <div class="sum-item red"><div class="v">${s.absent_days}</div><div class="k">${t("غائب")}</div></div>
+      <div class="sum-item blue"><div class="v">${s.leave_days}</div><div class="k">${t("في إجازة")}</div></div>
+      <div class="sum-item amber"><div class="v">${s.late_days}</div><div class="k">${t("متأخر")}</div></div>
+      <div class="sum-item"><div class="v">${fmtHours(s.net_hours)}</div><div class="k">${t("صافي العمل")}</div></div>
+      <div class="sum-item"><div class="v">${fmtHours(s.overtime_approved_hours)}</div><div class="k">${t("عمل إضافي معتمد")}</div></div>
     </div>`;
 }
 
@@ -123,18 +127,18 @@ function viewToday() {
     <div class="card clock-card">
       <div class="clock-time" id="clockTime">--:--:--</div>
       <div class="clock-date" id="clockDate">—</div>
-      <div class="clock-status" id="clockStatus"><span class="pill grey"><span class="dot"></span>جاري التحميل…</span></div>
+      <div class="clock-status" id="clockStatus"><span class="pill grey"><span class="dot"></span>${t("جاري التحميل…")}</span></div>
     </div>
     <div class="card">
       <div class="actions">
-        <button class="btn btn-primary" id="checkInBtn" disabled>تسجيل الحضور</button>
-        <button class="btn btn-outline" id="checkOutBtn" disabled>تسجيل الانصراف</button>
+        <button class="btn btn-primary" id="checkInBtn" disabled>${t("تسجيل الحضور")}</button>
+        <button class="btn btn-outline" id="checkOutBtn" disabled>${t("تسجيل الانصراف")}</button>
       </div>
-      <p class="geo-note" id="geoNote">اللوكيشن بيتسجل مع الحضور والانصراف بس.</p>
+      <p class="geo-note" id="geoNote">${t("اللوكيشن بيتسجل مع الحضور والانصراف بس.")}</p>
     </div>
     <div class="card">
-      <div class="card-title"><h2>ملخص الشهر</h2><span class="sub" id="summaryMonth">${monthLabel(monthNow())}</span></div>
-      <div id="summaryBody"><div class="empty">جاري التحميل…</div></div>
+      <div class="card-title"><h2>${t("ملخص الشهر")}</h2><span class="sub" id="summaryMonth">${monthLabel(monthNow())}</span></div>
+      <div id="summaryBody"><div class="empty">${t("جاري التحميل…")}</div></div>
     </div>`;
 }
 
@@ -144,20 +148,20 @@ async function loadToday() {
 
   const rec = today.record;
   const statusEl = $('#clockStatus');
-  if (today.on_leave && !rec) statusEl.innerHTML = `<span class="pill blue"><span class="dot"></span>في إجازة معتمدة النهارده</span>`;
-  else if (rec && rec.check_out) statusEl.innerHTML = `<span class="pill grey"><span class="dot"></span>تم تسجيل الانصراف ${rec.check_out}</span>`;
-  else if (rec && rec.check_in) statusEl.innerHTML = `<span class="pill"><span class="dot"></span>حاضر من ${rec.check_in}${rec.late_minutes ? ` · متأخر ${rec.late_minutes} دقيقة` : ''}</span>`;
-  else statusEl.innerHTML = `<span class="pill amber"><span class="dot"></span>لسه مسجلتش حضور النهارده</span>`;
+  if (today.on_leave && !rec) statusEl.innerHTML = `<span class="pill blue"><span class="dot"></span>${t("في إجازة معتمدة النهارده")}</span>`;
+  else if (rec && rec.check_out) statusEl.innerHTML = `<span class="pill grey"><span class="dot"></span>${t("تم تسجيل الانصراف ")}${rec.check_out}</span>`;
+  else if (rec && rec.check_in) statusEl.innerHTML = `<span class="pill"><span class="dot"></span>${t("حاضر من ")}${rec.check_in}${rec.late_minutes ? t(" · متأخر {1} دقيقة", { p1: (rec.late_minutes) }) : ''}</span>`;
+  else statusEl.innerHTML = `<span class="pill amber"><span class="dot"></span>${t("لسه مسجلتش حضور النهارده")}</span>`;
 
   if (!canAny(['attendance.check_in', 'attendance.check_out'])) {
-    $('#geoNote').textContent = 'مالكش صلاحية تسجيل حضور أو انصراف. كلّم الأدمن.';
+    $('#geoNote').textContent = t("مالكش صلاحية تسجيل حضور أو انصراف. كلّم الأدمن.");
   }
   const inBtn = $('#checkInBtn');
   const outBtn = $('#checkOutBtn');
   inBtn.disabled = !today.can_check_in;
   outBtn.disabled = !today.can_check_out;
-  inBtn.textContent = rec && rec.check_in ? `مسجّل حضور ${rec.check_in}` : 'تسجيل الحضور';
-  outBtn.textContent = rec && rec.check_out ? `مسجّل انصراف ${rec.check_out}` : 'تسجيل الانصراف';
+  inBtn.textContent = rec && rec.check_in ? t("مسجّل حضور {1}", { p1: (rec.check_in) }) : t("تسجيل الحضور");
+  outBtn.textContent = rec && rec.check_out ? t("مسجّل انصراف {1}", { p1: (rec.check_out) }) : t("تسجيل الانصراف");
   inBtn.onclick = () => punch('in', inBtn);
   outBtn.onclick = () => punch('out', outBtn);
   await syncTracking();
@@ -165,12 +169,12 @@ async function loadToday() {
 
 function getPosition() {
   return new Promise((resolve, reject) => {
-    if (!navigator.geolocation) return reject(new Error('المتصفح مش بيدعم تحديد الموقع.'));
+    if (!navigator.geolocation) return reject(new Error(t("المتصفح مش بيدعم تحديد الموقع.")));
     navigator.geolocation.getCurrentPosition(
       (pos) => resolve({ lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: pos.coords.accuracy }),
       (err) => reject(new Error(err.code === 1
-        ? 'لازم تسمح للمتصفح بالوصول للوكيشن عشان نقدر نسجّل.'
-        : 'مش قادرين نحدد مكانك. جرّب تاني في مكان مفتوح.')),
+        ? t("لازم تسمح للمتصفح بالوصول للوكيشن عشان نقدر نسجّل.")
+        : t("مش قادرين نحدد مكانك. جرّب تاني في مكان مفتوح."))),
       { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 },
     );
   });
@@ -179,14 +183,14 @@ function getPosition() {
 async function punch(kind, btn) {
   const original = btn.textContent;
   btn.disabled = true;
-  btn.textContent = 'بنجيب اللوكيشن…';
+  btn.textContent = t("بنجيب اللوكيشن…");
   try {
     const geo = await getPosition();
-    btn.textContent = 'بنحفظ…';
+    btn.textContent = t("بنحفظ…");
     const res = await api(`/api/${kind === 'in' ? 'check-in' : 'check-out'}`, { method: 'POST', body: geo });
-    toast(kind === 'in' ? 'تم تسجيل حضورك' : 'تم تسجيل انصرافك');
+    toast(kind === 'in' ? t("تم تسجيل حضورك") : t("تم تسجيل انصرافك"));
     if (kind === 'in') startTracking(); else stopTracking();
-    if (kind === 'in' && res.late_minutes > 0) toast(`سجّلت متأخر ${res.late_minutes} دقيقة`, 'error');
+    if (kind === 'in' && res.late_minutes > 0) toast(t("سجّلت متأخر {1} دقيقة", { p1: (res.late_minutes) }), 'error');
     await loadToday();
     refreshBadge();
   } catch (err) {
@@ -200,13 +204,13 @@ function viewHistory() {
   return `
     <div class="card">
       <div class="month-bar">
-        <h2 style="font-size:15.5px">السجل التاريخي</h2>
+        <h2 style="font-size:15.5px">${t("السجل التاريخي")}</h2>
         <input type="month" id="monthPicker" value="${state.month}" />
       </div>
-      <div id="historyBody"><div class="empty">جاري التحميل…</div></div>
+      <div id="historyBody"><div class="empty">${t("جاري التحميل…")}</div></div>
     </div>
     <div class="card">
-      <div class="card-title"><h2>ملخص ${monthLabel(state.month)}</h2></div>
+      <div class="card-title"><h2>${t("ملخص ")}${monthLabel(state.month)}</h2></div>
       <div id="historySummary"><div class="empty">—</div></div>
     </div>`;
 }
@@ -216,15 +220,15 @@ async function loadHistory() {
   $('#historySummary').innerHTML = summaryHtml(data.summary);
   const body = $('#historyBody');
   if (!data.rows.length) {
-    body.innerHTML = '<div class="empty">مفيش سجلات في الشهر ده.</div>';
+    body.innerHTML = t("<div class=\"empty\">مفيش سجلات في الشهر ده.</div>");
   } else {
     body.innerHTML = `
       <table class="table">
-        <thead><tr><th>اليوم</th><th>حضور</th><th>انصراف</th><th>صافي</th><th>الحالة</th></tr></thead>
+        <thead><tr><th>${t("اليوم")}</th><th>${t("حضور")}</th><th>${t("انصراف")}</th><th>${t("صافي")}</th><th>${t("الحالة")}</th></tr></thead>
         <tbody>
           ${data.rows.map((r) => `
             <tr>
-              <td>${esc(r.work_date.slice(8))}/${esc(r.work_date.slice(5, 7))} · ${esc(dayLabel(r.work_date).split('،')[0])}</td>
+              <td>${esc(r.work_date.slice(8))}/${esc(r.work_date.slice(5, 7))} · ${esc(dayLabel(r.work_date).split(t("،"))[0])}</td>
               <td>${r.check_in || '—'}</td>
               <td>${r.check_out || '—'}</td>
               <td>${fmtHours(r.net_hours)}</td>
@@ -237,7 +241,7 @@ async function loadHistory() {
     state.month = e.target.value || monthNow();
     loadHistory();
     const title = $('.card-title h2');
-    if (title) title.textContent = `ملخص ${monthLabel(state.month)}`;
+    if (title) title.textContent = t("ملخص {1}", { p1: (monthLabel(state.month)) });
   };
 }
 
@@ -245,43 +249,43 @@ function viewLeave() {
   const today = new Date().toISOString().slice(0, 10);
   return `
     <div class="card">
-      <div class="card-title"><h2>طلب إجازة</h2></div>
+      <div class="card-title"><h2>${t("طلب إجازة")}</h2></div>
       <form id="leaveForm" class="form-grid">
-        <label class="field"><span>نوع الإجازة</span>
+        <label class="field"><span>${t("نوع الإجازة")}</span>
           <select name="type" required>
-            <option value="annual">إجازة سنوية</option>
-            <option value="sick">إجازة مرضية</option>
-            <option value="unpaid">إجازة بدون راتب</option>
-            <option value="emergency">إجازة طارئة</option>
+            <option value="annual">${t("إجازة سنوية")}</option>
+            <option value="sick">${t("إجازة مرضية")}</option>
+            <option value="unpaid">${t("إجازة بدون راتب")}</option>
+            <option value="emergency">${t("إجازة طارئة")}</option>
           </select>
         </label>
         <div class="two-col">
-          <label class="field"><span>من تاريخ</span><input type="date" name="start_date" required /></label>
-          <label class="field"><span>إلى تاريخ</span><input type="date" name="end_date" required /></label>
+          <label class="field"><span>${t("من تاريخ")}</span><input type="date" name="start_date" required /></label>
+          <label class="field"><span>${t("إلى تاريخ")}</span><input type="date" name="end_date" required /></label>
         </div>
-        <label class="field"><span>السبب</span><textarea name="reason" required placeholder="اكتب سبب الإجازة"></textarea></label>
-        <button class="btn btn-primary" type="submit">إرسال الطلب</button>
+        <label class="field"><span>${t("السبب")}</span><textarea name="reason" required placeholder=${t("\"اكتب سبب الإجازة\"")}></textarea></label>
+        <button class="btn btn-primary" type="submit">${t("إرسال الطلب")}</button>
       </form>
     </div>
     <div class="card">
-      <div class="card-title"><h2>طلبات الإجازة</h2></div>
-      <div id="leaveList"><div class="empty">جاري التحميل…</div></div>
+      <div class="card-title"><h2>${t("طلبات الإجازة")}</h2></div>
+      <div id="leaveList"><div class="empty">${t("جاري التحميل…")}</div></div>
     </div>
     <div class="card">
-      <div class="card-title"><h2>طلب تصحيح سجل</h2></div>
+      <div class="card-title"><h2>${t("طلب تصحيح سجل")}</h2></div>
       <form id="corrForm" class="form-grid">
-        <label class="field"><span>تاريخ العمل</span><input type="date" name="work_date" max="${today}" required /></label>
+        <label class="field"><span>${t("تاريخ العمل")}</span><input type="date" name="work_date" max="${today}" required /></label>
         <div class="two-col">
-          <label class="field"><span>وقت الحضور</span><input type="time" name="check_in_time" /></label>
-          <label class="field"><span>وقت الانصراف</span><input type="time" name="check_out_time" /></label>
+          <label class="field"><span>${t("وقت الحضور")}</span><input type="time" name="check_in_time" /></label>
+          <label class="field"><span>${t("وقت الانصراف")}</span><input type="time" name="check_out_time" /></label>
         </div>
-        <label class="field"><span>السبب</span><textarea name="reason" required placeholder="مثال: نسيت أسجل الانصراف"></textarea></label>
-        <button class="btn btn-outline" type="submit">إرسال طلب التصحيح</button>
+        <label class="field"><span>${t("السبب")}</span><textarea name="reason" required placeholder=${t("\"مثال: نسيت أسجل الانصراف\"")}></textarea></label>
+        <button class="btn btn-outline" type="submit">${t("إرسال طلب التصحيح")}</button>
       </form>
     </div>
     <div class="card">
-      <div class="card-title"><h2>طلبات التصحيح</h2></div>
-      <div id="corrList"><div class="empty">جاري التحميل…</div></div>
+      <div class="card-title"><h2>${t("طلبات التصحيح")}</h2></div>
+      <div id="corrList"><div class="empty">${t("جاري التحميل…")}</div></div>
     </div>`;
 }
 
@@ -289,22 +293,22 @@ async function loadLeave() {
   const [leaves, corrections] = await Promise.all([api('/api/leaves'), api('/api/corrections')]);
   $('#leaveList').innerHTML = leaves.rows.length ? leaves.rows.map((r) => `
     <div class="row-item">
-      <div><div class="t1">${esc(r.type_label)}</div><div class="t2">من ${esc(r.start_date)} إلى ${esc(r.end_date)}${r.admin_note ? ` · ${esc(r.admin_note)}` : ''}</div></div>
+      <div><div class="t1">${esc(r.type_label)}</div><div class="t2">${t("من ")}${esc(r.start_date)}${t(" إلى ")}${esc(r.end_date)}${r.admin_note ? ` · ${esc(r.admin_note)}` : ''}</div></div>
       ${statusChip(r.status)}
-    </div>`).join('') : '<div class="empty">مفيش طلبات إجازة لسه.</div>';
+    </div>`).join('') : t("<div class=\"empty\">مفيش طلبات إجازة لسه.</div>");
 
   $('#corrList').innerHTML = corrections.rows.length ? corrections.rows.map((r) => `
     <div class="row-item">
-      <div><div class="t1">${esc(r.work_date)}</div><div class="t2">حضور ${esc(r.check_in_time || '—')} · انصراف ${esc(r.check_out_time || '—')}</div></div>
+      <div><div class="t1">${esc(r.work_date)}</div><div class="t2">${t("حضور ")}${esc(r.check_in_time || '—')} ·${t(" انصراف ")}${esc(r.check_out_time || '—')}</div></div>
       ${statusChip(r.status)}
-    </div>`).join('') : '<div class="empty">مفيش طلبات تصحيح.</div>';
+    </div>`).join('') : t("<div class=\"empty\">مفيش طلبات تصحيح.</div>");
 
   $('#leaveForm').onsubmit = async (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
     try {
       await api('/api/leaves', { method: 'POST', body: Object.fromEntries(f) });
-      toast('تم إرسال طلب الإجازة');
+      toast(t("تم إرسال طلب الإجازة"));
       loadLeave();
     } catch (err) { toast(err.message, 'error'); }
   };
@@ -313,14 +317,14 @@ async function loadLeave() {
     const f = Object.fromEntries(new FormData(e.target));
     try {
       await api('/api/corrections', { method: 'POST', body: f });
-      toast('تم إرسال طلب التصحيح');
+      toast(t("تم إرسال طلب التصحيح"));
       loadLeave();
     } catch (err) { toast(err.message, 'error'); }
   };
 }
 
 function viewNotifications() {
-  return `<div class="card"><div class="card-title"><h2>الإشعارات</h2></div><div id="notifList"><div class="empty">جاري التحميل…</div></div></div>`;
+  return `<div class="card"><div class="card-title"><h2>${t("الإشعارات")}</h2></div><div id="notifList"><div class="empty">${t("جاري التحميل…")}</div></div></div>`;
 }
 
 async function loadNotifications() {
@@ -328,8 +332,8 @@ async function loadNotifications() {
   $('#notifList').innerHTML = data.rows.length ? data.rows.map((n) => `
     <div class="row-item" style="align-items:flex-start">
       <div><div class="t1">${esc(n.title)}</div><div class="t2">${esc(n.body || '')}</div></div>
-      ${n.is_read ? '' : '<span class="pill"><span class="dot"></span>جديد</span>'}
-    </div>`).join('') : '<div class="empty">مفيش إشعارات.</div>';
+      ${n.is_read ? '' : t("<span class=\"pill\"><span class=\"dot\"></span>جديد</span>")}
+    </div>`).join('') : t("<div class=\"empty\">مفيش إشعارات.</div>");
   await api('/api/notifications/read', { method: 'POST' });
   state.notifUnread = 0;
   const nav = $('#nav');
@@ -340,66 +344,53 @@ function viewProfile() {
   const u = state.me;
   return `
     <div class="card">
-      <div class="card-title"><h2>الملف الشخصي</h2><span class="sub">${esc(roleLabel(u.role))}</span></div>
+      <div class="card-title"><h2>${t("الملف الشخصي")}</h2><span class="sub">${esc(roleLabel(u.role))}</span></div>
       <div class="emp-item" style="border:none;padding-top:0">
         <div class="avatar" style="width:52px;height:52px;font-size:20px">${esc(u.name.trim().charAt(0))}</div>
         <div class="grow">
           <div class="t1" style="font-size:16px">${esc(u.name)}</div>
-          <div class="t2">${esc(u.job_title || 'موظف')} · ${esc(u.department || '—')}</div>
+          <div class="t2">${esc(u.job_title || t("موظف"))} · ${esc(u.department || '—')}</div>
         </div>
       </div>
-      <div class="row-item"><span class="t2">كود الموظف</span><b>${esc(u.employee_code || '—')}</b></div>
-      <div class="row-item"><span class="t2">اسم المستخدم</span><b>${esc(u.username)}</b></div>
-      <div class="row-item"><span class="t2">البريد</span><b>${esc(u.email || '—')}</b></div>
-      <div class="row-item"><span class="t2">الموبايل</span><b>${esc(u.phone || '—')}</b></div>
-      <div class="row-item"><span class="t2">الدور</span><b>${esc(roleLabel(u.role))}</b></div>
+      <div class="row-item"><span class="t2">${t("كود الموظف")}</span><b>${esc(u.employee_code || '—')}</b></div>
+      <div class="row-item"><span class="t2">${t("اسم المستخدم")}</span><b>${esc(u.username)}</b></div>
+      <div class="row-item"><span class="t2">${t("البريد")}</span><b>${esc(u.email || '—')}</b></div>
+      <div class="row-item"><span class="t2">${t("الموبايل")}</span><b>${esc(u.phone || '—')}</b></div>
+      <div class="row-item"><span class="t2">${t("الدور")}</span><b>${esc(roleLabel(u.role))}</b></div>
     </div>
-    <div class="card">
-      <div class="card-title"><h2>تغيير كلمة المرور</h2></div>
-      <form id="pwForm" class="form-grid">
-        <label class="field"><span>كلمة المرور الحالية</span><input type="password" name="current_password" required /></label>
-        <label class="field"><span>كلمة المرور الجديدة</span><input type="password" name="new_password" minlength="8" required /></label>
-        <button class="btn btn-outline" type="submit">حفظ</button>
-      </form>
-    </div>
-    <button class="btn btn-ghost" id="logoutBtn" style="margin-bottom:20px">تسجيل الخروج</button>
+    <button class="btn btn-outline" id="openSettings" style="margin-bottom:12px">${t("افتح الإعدادات")}</button>
+    <button class="btn btn-ghost" id="logoutBtn" style="margin-bottom:20px">${t("تسجيل الخروج")}</button>
     <p class="made" style="text-align:center">Made with <span class="heart">❤</span> by BeConnected</p>`;
 }
 
 function loadProfile() {
-  $('#pwForm').onsubmit = async (e) => {
-    e.preventDefault();
-    try {
-      await api('/api/change-password', { method: 'POST', body: Object.fromEntries(new FormData(e.target)) });
-      toast('تم تغيير كلمة المرور');
-      e.target.reset();
-    } catch (err) { toast(err.message, 'error'); }
-  };
+  const openSettings = $('#openSettings');
+  if (openSettings) openSettings.onclick = () => { state.tab = 'settings'; render(); };
   $('#logoutBtn').onclick = logout;
 }
 
 /* ---------------- admin ---------------- */
 function adminTabList() {
   const tabs = [];
-  if (can('admin.employees.manage')) tabs.push(['employees', 'الموظفون']);
-  if (can('admin.requests.review')) tabs.push(['requests', 'الطلبات']);
-  if (canAny(['admin.records.view_all', 'admin.overtime.approve'])) tabs.push(['records', 'السجلات']);
-  if (canAny(['admin.records.view_all', 'admin.location.manage'])) tabs.push(['location', 'الموقع']);
-  if (can('admin.permissions.manage')) tabs.push(['permissions', 'الصلاحيات']);
+  if (can('admin.employees.manage')) tabs.push(['employees', t("الموظفون")]);
+  if (can('admin.requests.review')) tabs.push(['requests', t("الطلبات")]);
+  if (canAny(['admin.records.view_all', 'admin.overtime.approve'])) tabs.push(['records', t("السجلات")]);
+  if (canAny(['admin.records.view_all', 'admin.location.manage'])) tabs.push(['location', t("الموقع")]);
+  if (can('admin.permissions.manage')) tabs.push(['permissions', t("الصلاحيات")]);
   return tabs;
 }
 
 function viewAdmin() {
   const tabs = adminTabList();
-  if (!tabs.length) return '<div class="card"><div class="empty">مالكش صلاحيات إدارية.</div></div>';
+  if (!tabs.length) return t("<div class=\"card\"><div class=\"empty\">مالكش صلاحيات إدارية.</div></div>");
   if (!tabs.some(([k]) => k === state.adminTab)) state.adminTab = tabs[0][0];
   return `
     <div class="card">
-      <div class="card-title"><h2>لوحة الإدارة</h2><span class="sub">أدمن</span></div>
+      <div class="card-title"><h2>${t("لوحة الإدارة")}</h2><span class="sub">${t("أدمن")}</span></div>
       <div class="tabs" id="adminTabs">
         ${tabs.map(([k, label]) => `<button data-atab="${k}" class="${state.adminTab === k ? 'active' : ''}">${label}</button>`).join('')}
       </div>
-      <div id="adminBody"><div class="empty">جاري التحميل…</div></div>
+      <div id="adminBody"><div class="empty">${t("جاري التحميل…")}</div></div>
     </div>`;
 }
 
@@ -421,54 +412,54 @@ async function adminEmployees(body) {
   const admins = data.rows.filter((u) => u.role === 'admin');
   body.innerHTML = `
     <details class="card" style="box-shadow:none;border:1px dashed var(--line);margin:0 0 12px;padding:12px">
-      <summary style="font-weight:800;font-size:14px;cursor:pointer">+ إضافة حساب جديد</summary>
+      <summary style="font-weight:800;font-size:14px;cursor:pointer">+${t(" إضافة حساب جديد")}</summary>
       <form id="addEmpForm" class="form-grid" style="margin-top:12px">
-        <label class="field"><span>الاسم</span><input name="name" required /></label>
+        <label class="field"><span>${t("الاسم")}</span><input name="name" required /></label>
         <div class="two-col">
-          <label class="field"><span>اسم المستخدم</span><input name="username" required placeholder="ahmed" /></label>
-          <label class="field"><span>كلمة المرور</span><input name="password" required minlength="8" /></label>
+          <label class="field"><span>${t("اسم المستخدم")}</span><input name="username" required placeholder="ahmed" /></label>
+          <label class="field"><span>${t("كلمة المرور")}</span><input name="password" required minlength="8" /></label>
         </div>
         <div class="two-col">
-          <label class="field"><span>كود الموظف</span><input name="employee_code" placeholder="EMP-1026" /></label>
-          <label class="field"><span>المسمى الوظيفي</span><input name="job_title" /></label>
+          <label class="field"><span>${t("كود الموظف")}</span><input name="employee_code" placeholder="EMP-1026" /></label>
+          <label class="field"><span>${t("المسمى الوظيفي")}</span><input name="job_title" /></label>
         </div>
         <div class="two-col">
-          <label class="field"><span>القسم</span><input name="department" /></label>
-          <label class="field"><span>الدور</span>
+          <label class="field"><span>${t("القسم")}</span><input name="department" /></label>
+          <label class="field"><span>${t("الدور")}</span>
             <select name="role">
-              <option value="employee">موظف</option>
-              <option value="supervisor">مشرف</option>
-              <option value="admin">أدمن</option>
+              <option value="employee">${t("موظف")}</option>
+              <option value="supervisor">${t("مشرف")}</option>
+              <option value="admin">${t("أدمن")}</option>
             </select>
           </label>
         </div>
-        <button class="btn btn-primary" type="submit">إنشاء الحساب</button>
+        <button class="btn btn-primary" type="submit">${t("إنشاء الحساب")}</button>
       </form>
     </details>
-    <div class="section-label">الموظفون (${employees.length})</div>
+    <div class="section-label">${t("الموظفون (")}${employees.length})</div>
     <div id="empList">
       ${employees.map((u) => `
         <div class="emp-item">
           <div class="emp-top">
             <div class="avatar">${esc(u.name.trim().charAt(0))}</div>
             <div class="grow">
-              <div class="t1">${esc(u.name)} ${u.active ? '' : '<span class="pill red"><span class="dot"></span>موقوف</span>'}</div>
+              <div class="t1">${esc(u.name)} ${u.active ? '' : t("<span class=\"pill red\"><span class=\"dot\"></span>موقوف</span>")}</div>
               <div class="t2">${esc(u.employee_code || '—')} · ${esc(u.job_title || '—')} · ${esc(u.username)}</div>
             </div>
           </div>
           <div class="btn-row emp-actions">
             <select data-role="${u.id}" class="btn btn-ghost btn-sm" style="padding:7px 8px">
-              <option value="employee" ${u.role === 'employee' ? 'selected' : ''}>موظف</option>
-              <option value="supervisor" ${u.role === 'supervisor' ? 'selected' : ''}>مشرف</option>
-              <option value="admin" ${u.role === 'admin' ? 'selected' : ''}>أدمن</option>
+              <option value="employee" ${u.role === 'employee' ? 'selected' : ''}>${t("موظف")}</option>
+              <option value="supervisor" ${u.role === 'supervisor' ? 'selected' : ''}>${t("مشرف")}</option>
+              <option value="admin" ${u.role === 'admin' ? 'selected' : ''}>${t("أدمن")}</option>
             </select>
-            <button class="btn btn-ghost btn-sm" data-toggle="${u.id}" data-active="${u.active ? 1 : 0}">${u.active ? 'إيقاف' : 'تفعيل'}</button>
-            <button class="btn btn-ghost btn-sm" data-reset="${u.id}">كلمة المرور</button>
-            <button class="btn btn-ghost btn-sm" data-del="${u.id}">حذف</button>
+            <button class="btn btn-ghost btn-sm" data-toggle="${u.id}" data-active="${u.active ? 1 : 0}">${u.active ? t("إيقاف") : t("تفعيل")}</button>
+            <button class="btn btn-ghost btn-sm" data-reset="${u.id}">${t("كلمة المرور")}</button>
+            <button class="btn btn-ghost btn-sm" data-del="${u.id}">${t("حذف")}</button>
           </div>
-        </div>`).join('') || '<div class="empty">مفيش موظفين.</div>'}
+        </div>`).join('') || t("<div class=\"empty\">مفيش موظفين.</div>")}
     </div>
-    <div class="section-label">حسابات إدارية (${admins.length})</div>
+    <div class="section-label">${t("حسابات إدارية (")}${admins.length})</div>
     ${admins.map((u) => `<div class="emp-item"><div class="emp-top"><div class="avatar">${esc(u.name.trim().charAt(0))}</div>
       <div class="grow"><div class="t1">${esc(u.name)}</div><div class="t2">${esc(u.username)} · ${esc(roleLabel(u.role))}</div></div></div></div>`).join('')}
   `;
@@ -477,7 +468,7 @@ async function adminEmployees(body) {
     e.preventDefault();
     try {
       await api('/api/admin/employees', { method: 'POST', body: Object.fromEntries(new FormData(e.target)) });
-      toast('تم إنشاء الحساب');
+      toast(t("تم إنشاء الحساب"));
       adminEmployees(body);
     } catch (err) { toast(err.message, 'error'); }
   };
@@ -494,27 +485,27 @@ async function adminEmployees(body) {
     sel.onchange = async () => {
       try {
         await api(`/api/admin/employees/${sel.dataset.role}`, { method: 'PATCH', body: { role: sel.value } });
-        toast('تم تغيير لافتة الدور');
+        toast(t("تم تغيير لافتة الدور"));
         adminEmployees(body);
       } catch (err) { toast(err.message, 'error'); adminEmployees(body); }
     };
   });
   body.querySelectorAll('[data-reset]').forEach((b) => {
     b.onclick = async () => {
-      const pw = prompt('كلمة مرور جديدة (٨ حروف على الأقل):');
+      const pw = prompt(t("كلمة مرور جديدة (٨ حروف على الأقل):"));
       if (!pw) return;
       try {
         await api(`/api/admin/employees/${b.dataset.reset}`, { method: 'PATCH', body: { password: pw } });
-        toast('تم تغيير كلمة المرور');
+        toast(t("تم تغيير كلمة المرور"));
       } catch (err) { toast(err.message, 'error'); }
     };
   });
   body.querySelectorAll('[data-del]').forEach((b) => {
     b.onclick = async () => {
-      if (!confirm('حذف الموظف نهائيًا مع كل سجلاته؟')) return;
+      if (!confirm(t("حذف الموظف نهائيًا مع كل سجلاته؟"))) return;
       try {
         await api(`/api/admin/employees/${b.dataset.del}`, { method: 'DELETE' });
-        toast('تم الحذف');
+        toast(t("تم الحذف"));
         adminEmployees(body);
       } catch (err) { toast(err.message, 'error'); }
     };
@@ -528,23 +519,23 @@ async function adminRequests(body) {
   const review = (kind, r) => `
     <div class="req-card">
       <div class="head"><span class="who">${esc(r.employee_name)}</span>${statusChip(r.status)}</div>
-      <div class="meta">${kind === 'leave' ? `${esc(r.type_label)} · من ${esc(r.start_date)} إلى ${esc(r.end_date)}` : `تصحيح يوم ${esc(r.work_date)} · حضور ${esc(r.check_in_time || '—')} · انصراف ${esc(r.check_out_time || '—')}`}</div>
+      <div class="meta">${kind === 'leave' ? t("{1} · من {2} إلى {3}", { p1: (esc(r.type_label)), p2: (esc(r.start_date)), p3: (esc(r.end_date)) }) : t("تصحيح يوم {1} · حضور {2} · انصراف {3}", { p1: (esc(r.work_date)), p2: (esc(r.check_in_time || '—')), p3: (esc(r.check_out_time || '—')) })}</div>
       <div class="reason">${esc(r.reason || '')}</div>
       ${r.status === 'pending' ? `
         <div class="inline-note">
-          <input placeholder="ملاحظة (اختياري)" data-note="${kind}-${r.id}" />
+          <input placeholder=${t("\"ملاحظة (اختياري)\" data-note=\"")}${kind}-${r.id}" />
         </div>
         <div class="btn-row" style="margin-top:8px">
-          <button class="btn btn-primary btn-sm" data-review="${kind}-${r.id}-approve">موافقة</button>
-          <button class="btn btn-danger btn-sm" data-review="${kind}-${r.id}-reject">رفض</button>
-        </div>` : (r.admin_note ? `<div class="meta">ملاحظة: ${esc(r.admin_note)}</div>` : '')}
+          <button class="btn btn-primary btn-sm" data-review="${kind}-${r.id}-approve">${t("موافقة")}</button>
+          <button class="btn btn-danger btn-sm" data-review="${kind}-${r.id}-reject">${t("رفض")}</button>
+        </div>` : (r.admin_note ? `<div class="meta">${t("ملاحظة: ")}${esc(r.admin_note)}</div>` : '')}
     </div>`;
 
   body.innerHTML = `
-    <div class="section-label">طلبات إجازة (${pendingLeaves.length} معلّق)</div>
-    ${data.leaves.slice(0, 12).map((r) => review('leave', r)).join('') || '<div class="empty">مفيش طلبات.</div>'}
-    <div class="section-label">طلبات تصحيح (${pendingCorr.length} معلّق)</div>
-    ${data.corrections.slice(0, 12).map((r) => review('correction', r)).join('') || '<div class="empty">مفيش طلبات.</div>'}
+    <div class="section-label">${t("طلبات إجازة (")}${pendingLeaves.length}${t(" معلّق)")}</div>
+    ${data.leaves.slice(0, 12).map((r) => review('leave', r)).join('') || t("<div class=\"empty\">مفيش طلبات.</div>")}
+    <div class="section-label">${t("طلبات تصحيح (")}${pendingCorr.length}${t(" معلّق)")}</div>
+    ${data.corrections.slice(0, 12).map((r) => review('correction', r)).join('') || t("<div class=\"empty\">مفيش طلبات.</div>")}
   `;
 
   body.querySelectorAll('[data-review]').forEach((b) => {
@@ -554,7 +545,7 @@ async function adminRequests(body) {
       const note = noteEl ? noteEl.value : '';
       try {
         await api(`/api/admin/requests/${kind}/${id}`, { method: 'POST', body: { action, note } });
-        toast(action === 'approve' ? 'تمت الموافقة' : 'تم الرفض');
+        toast(action === 'approve' ? t("تمت الموافقة") : t("تم الرفض"));
         adminRequests(body);
         refreshBadge();
       } catch (err) { toast(err.message, 'error'); }
@@ -568,16 +559,16 @@ async function adminRecords(body) {
   if (!state.adminEmployeeId && list.length) state.adminEmployeeId = list[0].id;
   body.innerHTML = `
     <div class="two-col" style="margin-bottom:12px">
-      <label class="field" style="margin:0"><span>الموظف</span>
+      <label class="field" style="margin:0"><span>${t("الموظف")}</span>
         <select id="adminEmpSelect">
           ${list.map((u) => `<option value="${u.id}" ${u.id === state.adminEmployeeId ? 'selected' : ''}>${esc(u.name)}</option>`).join('')}
         </select>
       </label>
-      <label class="field" style="margin:0"><span>الشهر</span>
+      <label class="field" style="margin:0"><span>${t("الشهر")}</span>
         <input type="month" id="adminMonthPicker" value="${state.adminMonth}" />
       </label>
     </div>
-    <div id="adminRecordsBody"><div class="empty">جاري التحميل…</div></div>`;
+    <div id="adminRecordsBody"><div class="empty">${t("جاري التحميل…")}</div></div>`;
 
   $('#adminEmpSelect').onchange = (e) => { state.adminEmployeeId = Number(e.target.value); loadAdminRecords(); };
   $('#adminMonthPicker').onchange = (e) => { state.adminMonth = e.target.value; loadAdminRecords(); };
@@ -587,13 +578,13 @@ async function adminRecords(body) {
 async function loadAdminRecords() {
   const box = $('#adminRecordsBody');
   if (!box) return;
-  if (!state.adminEmployeeId) { box.innerHTML = '<div class="empty">مفيش موظفين.</div>'; return; }
+  if (!state.adminEmployeeId) { box.innerHTML = t("<div class=\"empty\">مفيش موظفين.</div>"); return; }
   const data = await api(`/api/admin/history?user_id=${state.adminEmployeeId}&month=${state.adminMonth}`);
   box.innerHTML = `
     ${summaryHtml(data.summary)}
     <div style="height:12px"></div>
     ${data.rows.length ? `<table class="table">
-      <thead><tr><th>اليوم</th><th>حضور</th><th>انصراف</th><th>صافي</th><th>إضافي</th></tr></thead>
+      <thead><tr><th>${t("اليوم")}</th><th>${t("حضور")}</th><th>${t("انصراف")}</th><th>${t("صافي")}</th><th>${t("إضافي")}</th></tr></thead>
       <tbody>
         ${data.rows.map((r) => `
           <tr>
@@ -602,10 +593,10 @@ async function loadAdminRecords() {
             <td>${r.check_out || '—'}</td>
             <td>${fmtHours(r.net_hours)}</td>
             <td>${r.overtime_minutes > 0
-              ? `<button class="btn btn-sm ${r.overtime_approved ? 'btn-primary' : 'btn-ghost'}" data-ot="${r.id}" data-approved="${r.overtime_approved ? 1 : 0}">${r.overtime_approved ? 'معتمد' : 'اعتماد'}</button>`
+              ? `<button class="btn btn-sm ${r.overtime_approved ? 'btn-primary' : 'btn-ghost'}" data-ot="${r.id}" data-approved="${r.overtime_approved ? 1 : 0}">${r.overtime_approved ? t("معتمد") : t("اعتماد")}</button>`
               : '—'}</td>
           </tr>`).join('')}
-      </tbody></table>` : '<div class="empty">مفيش سجلات الشهر ده.</div>'}`;
+      </tbody></table>` : t("<div class=\"empty\">مفيش سجلات الشهر ده.</div>")}`;
 
   box.querySelectorAll('[data-ot]').forEach((b) => {
     b.onclick = async () => {
@@ -622,32 +613,31 @@ async function adminPermissions(body) {
   const byScope = (scope) => data.catalog.filter((p) => p.scope === scope);
   body.innerHTML = `
     <p class="geo-note" style="text-align:right;margin:0 0 10px">
-      علّم ✔ عند الصلاحية اللي عايز تفعّلها للحساب. التغيير بيتحفظ فورًا وبيسري على السيرفر.
-    </p>
+${t("      علّم ✔ عند الصلاحية اللي عايز تفعّلها للحساب. التغيير بيتحفظ فورًا وبيسري على السيرفر.\n    ")}</p>
     ${data.users.map((u) => `
       <div class="req-card">
         <div class="head">
           <span class="who">${esc(u.name)}</span>
-          <span class="pill ${u.role === 'admin' ? '' : 'grey'}"><span class="dot"></span>${u.role === 'admin' ? 'أدمن' : 'موظف'}</span>
+          <span class="pill ${u.role === 'admin' ? '' : 'grey'}"><span class="dot"></span>${u.role === 'admin' ? t("أدمن") : t("موظف")}</span>
         </div>
-        <div class="meta">${esc(u.username)} · ${esc(roleLabel(u.role))}${u.active ? '' : ' · موقوف'}</div>
+        <div class="meta">${esc(u.username)} · ${esc(roleLabel(u.role))}${u.active ? '' : t(" · موقوف")}</div>
         <div style="margin-top:8px">
-          <div class="section-label" style="margin:4px 0 2px">صلاحيات التشغيل</div>
+          <div class="section-label" style="margin:4px 0 2px">${t("صلاحيات التشغيل")}</div>
           ${byScope('employee').map((p) => `
             <label class="perm-row">
               <input type="checkbox" data-perm="${u.id}|${p.key}" ${u.permissions.includes(p.key) ? 'checked' : ''} />
               <span>
-                <span class="perm-label">${esc(p.label)}</span>
-                <span class="perm-desc">${esc(p.description || '')}</span>
+                <span class="perm-label">${esc(I18N.getLang() === 'en' ? (p.label_en || p.label) : p.label)}</span>
+                <span class="perm-desc">${esc((I18N.getLang() === 'en' ? (p.description_en || p.description) : p.description) || '')}</span>
               </span>
             </label>`).join('')}
-          <div class="section-label" style="margin:12px 0 2px">صلاحيات الإدارة</div>
+          <div class="section-label" style="margin:12px 0 2px">${t("صلاحيات الإدارة")}</div>
           ${byScope('admin').map((p) => `
             <label class="perm-row">
               <input type="checkbox" data-perm="${u.id}|${p.key}" ${u.permissions.includes(p.key) ? 'checked' : ''} />
               <span>
-                <span class="perm-label">${esc(p.label)}</span>
-                <span class="perm-desc">${esc(p.description || '')}</span>
+                <span class="perm-label">${esc(I18N.getLang() === 'en' ? (p.label_en || p.label) : p.label)}</span>
+                <span class="perm-desc">${esc((I18N.getLang() === 'en' ? (p.description_en || p.description) : p.description) || '')}</span>
               </span>
             </label>`).join('')}
         </div>
@@ -658,7 +648,7 @@ async function adminPermissions(body) {
       const [userId, key] = box.dataset.perm.split('|');
       try {
         await api('/api/admin/permissions', { method: 'POST', body: { user_id: Number(userId), key, granted: box.checked } });
-        toast(box.checked ? 'تم تفعيل الصلاحية' : 'تم سحب الصلاحية');
+        toast(box.checked ? t("تم تفعيل الصلاحية") : t("تم سحب الصلاحية"));
       } catch (err) {
         box.checked = !box.checked;
         toast(err.message, 'error');
@@ -722,22 +712,22 @@ function trackBannerHtml() {
   if (!can('attendance.location_track')) return '';
   if (track.denied) {
     return `<div class="card" style="border-right:4px solid #b45309;padding:12px 14px;margin-bottom:12px">
-      <b style="font-size:13.5px">تتبّع الموقع متوقف</b>
-      <div class="geo-note" style="margin-top:6px">المتصفح رفض إذن الموقع. عشان التتبّع يشتغل: من إعدادات الموقع في المتصفح اختار «السماح بالموقع»، وبعدين اعمل تحديث للصفحة.</div>
+      <b style="font-size:13.5px">${t("تتبّع الموقع متوقف")}</b>
+      <div class="geo-note" style="margin-top:6px">${t("المتصفح رفض إذن الموقع. عشان التتبّع يشتغل: من إعدادات الموقع في المتصفح اختار «السماح بالموقع»، وبعدين اعمل تحديث للصفحة.")}</div>
     </div>`;
   }
   if (!track.active) {
-    return `<div class="card" style="padding:12px 14px;margin-bottom:12px"><div class="geo-note">تتبّع الموقع بيبدأ لوحده بعد تسجيل الحضور، وبيقف مع تسجيل الانصراف.</div></div>`;
+    return `<div class="card" style="padding:12px 14px;margin-bottom:12px"><div class="geo-note">${t("تتبّع الموقع بيبدأ لوحده بعد تسجيل الحضور، وبيقف مع تسجيل الانصراف.")}</div></div>`;
   }
   if (track.offline) {
     return `<div class="card" style="border-right:4px solid #b45309;padding:12px 14px;margin-bottom:12px">
-      <b style="font-size:13.5px">غير متصل — ${track.queue.length} قراءة في الانتظار</b>
-      <div class="geo-note" style="margin-top:6px">النت واقف أو السيرفر مش متاح. القراءات محفوظة على جهازك وهتتبعت لوحدها أول ما الاتصال يرجع.</div>
+      <b style="font-size:13.5px">${t("غير متصل — ")}${track.queue.length}${t(" قراءة في الانتظار")}</b>
+      <div class="geo-note" style="margin-top:6px">${t("النت واقف أو السيرفر مش متاح. القراءات محفوظة على جهازك وهتتبعت لوحدها أول ما الاتصال يرجع.")}</div>
     </div>`;
   }
   return `<div class="card" style="border-right:4px solid #0f766e;padding:12px 14px;margin-bottom:12px">
-    <b style="font-size:13.5px">تتبّع الموقع شغّال</b>
-    <div class="geo-note" style="margin-top:6px">بيبعت موقعك كل ٣٠ ثانية، وكمان لما تتحرك مسافة محسوسة. التتبّع بيشتغل بس طول ما الصفحة مفتوحة وقدّامك — لو قفلت التاب أو خرجت من التطبيق أو الشاشة اتقفلت، المتصفح بيوقف الإرسال.</div>
+    <b style="font-size:13.5px">${t("تتبّع الموقع شغّال")}</b>
+    <div class="geo-note" style="margin-top:6px">${t("بيبعت موقعك كل ٣٠ ثانية، وكمان لما تتحرك مسافة محسوسة. التتبّع بيشتغل بس طول ما الصفحة مفتوحة وقدّامك — لو قفلت التاب أو خرجت من التطبيق أو الشاشة اتقفلت، المتصفح بيوقف الإرسال.")}</div>
   </div>`;
 }
 
@@ -755,7 +745,7 @@ async function sendPing(pos) {
     const res = await api('/api/location/ping', { method: 'POST', body: { lat: pos.lat, lng: pos.lng, accuracy: pos.accuracy } });
     track.lastSentAt = Date.now();
     track.offline = false;
-    if (res.in_range === false) toast(`انت خارج نطاق العمل (${res.distance_m} متر)`, 'error');
+    if (res.in_range === false) toast(t("انت خارج نطاق العمل ({1} متر)", { p1: (res.distance_m) }), 'error');
   } catch (err) {
     if (/مسجّل انصراف|مش مسجّل حضور|صلاحية/.test(err.message)) stopTracking();
     else queuePing(pos);
@@ -777,7 +767,7 @@ function onTrackError(err) {
     stopTracking();
     track.denied = true;
     renderTrackBanner();
-    toast('المتصفح رفض إذن الموقع، التتبّع وقف', 'error');
+    toast(t("المتصفح رفض إذن الموقع، التتبّع وقف"), 'error');
   }
 }
 
@@ -812,10 +802,10 @@ async function syncTracking() {
 /* ---------------- لوحة الموقع (أدمن) ---------------- */
 function agoLabel(seconds) {
   if (seconds == null) return '—';
-  if (seconds < 60) return `قبل ${seconds} ثانية`;
+  if (seconds < 60) return t("قبل {1} ثانية", { p1: (seconds) });
   const m = Math.round(seconds / 60);
-  if (m < 60) return `قبل ${m} دقيقة`;
-  return `قبل ${Math.round(m / 60)} ساعة`;
+  if (m < 60) return t("قبل {1} دقيقة", { p1: (m) });
+  return t("قبل {1} ساعة", { p1: (Math.round(m / 60)) });
 }
 
 async function adminLocation(body) {
@@ -824,55 +814,35 @@ async function adminLocation(body) {
 
   const rowsHtml = data.rows.length ? data.rows.map((r) => {
     const status = r.offline
-      ? '<span class="pill amber"><span class="dot"></span>انقطع الاتصال</span>'
+      ? t("<span class=\"pill amber\"><span class=\"dot\"></span>انقطع الاتصال</span>")
       : (!r.area
-        ? '<span class="pill grey"><span class="dot"></span>من غير نطاق</span>'
-        : (r.out_of_range ? '<span class="pill amber"><span class="dot"></span>خارج النطاق</span>' : '<span class="pill"><span class="dot"></span>داخل النطاق</span>'));
+        ? t("<span class=\"pill grey\"><span class=\"dot\"></span>من غير نطاق</span>")
+        : (r.out_of_range ? t("<span class=\"pill amber\"><span class=\"dot\"></span>خارج النطاق</span>") : t("<span class=\"pill\"><span class=\"dot\"></span>داخل النطاق</span>")));
     const last = r.last;
     return `<div class="card" style="box-shadow:none;border:1px solid var(--line);margin:0 0 10px;padding:12px 14px">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
         <div>
           <div style="font-weight:800;font-size:14px">${esc(r.name)}</div>
-          <div class="sub" style="font-size:11.5px">${esc(r.employee_code || '')} · حضور ${esc(r.check_in)}</div>
+          <div class="sub" style="font-size:11.5px">${esc(r.employee_code || '')} ·${t(" حضور ")}${esc(r.check_in)}</div>
         </div>
         ${status}
       </div>
       <div class="geo-note" style="margin-top:8px">
         ${last
-          ? `${r.offline ? 'آخر موقع معروف — ' : ''}آخر تحديث ${agoLabel(last.seconds_ago)}${last.distance_m != null ? ` · بعيد عن المركز ${last.distance_m} متر` : ''}${last.accuracy ? ` · دقة ±${Math.round(last.accuracy)} م` : ''}`
-          : 'مفيش قراءات موقع لسه — التتبّع بيبدأ من موبايل الموظف وهو فاتح الصفحة.'}
+          ? t("{1}آخر تحديث {2}{3}{4}", { p1: (r.offline ? t("آخر موقع معروف — ") : ''), p2: (agoLabel(last.seconds_ago)), p3: (last.distance_m != null ? t(" · بعيد عن المركز {1} متر", { p1: (last.distance_m) }) : ''), p4: (last.accuracy ? t(" · دقة ±{1} م", { p1: (Math.round(last.accuracy)) }) : '') })
+          : t("مفيش قراءات موقع لسه — التتبّع بيبدأ من موبايل الموظف وهو فاتح الصفحة.")}
       </div>
       <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
-        ${last ? `<a class="btn btn-outline" style="flex:1;text-align:center;text-decoration:none" href="${last.map_url}" target="_blank" rel="noopener">افتح على الخريطة</a>` : ''}
-        <button class="btn btn-outline" style="flex:1" data-trail="${r.attendance_id}">سكة الحركة (${r.ping_count})</button>
+        ${last ? `<a class="btn btn-outline" style="flex:1;text-align:center;text-decoration:none" href="${last.map_url}" target="_blank" rel="noopener">${t("افتح على الخريطة")}</a>` : ''}
+        <button class="btn btn-outline" style="flex:1" data-trail="${r.attendance_id}">${t("سكة الحركة (")}${r.ping_count})</button>
       </div>
       <div id="trail-${r.attendance_id}"></div>
     </div>`;
-  }).join('') : '<div class="empty">محدش مسجّل حضور دلوقتي.</div>';
+  }).join('') : t("<div class=\"empty\">محدش مسجّل حضور دلوقتي.</div>");
 
-  const areaForm = areas ? `
-    <details class="card" style="box-shadow:none;border:1px dashed var(--line);margin:12px 0 0;padding:12px">
-      <summary style="font-weight:800;font-size:14px;cursor:pointer">نطاق العمل (${areas.default_area ? `${areas.default_area.radius_m} متر` : 'مش متحدد'})</summary>
-      <form id="areaForm" class="form-grid" style="margin-top:12px">
-        <label class="field"><span>لمين؟</span>
-          <select name="user_id">
-            <option value="">النطاق الافتراضي لكل الموظفين</option>
-            ${areas.users.filter((u) => u.active).map((u) => `<option value="${u.id}">${esc(u.name)}${u.override ? ' (مخصص)' : ''}</option>`).join('')}
-          </select>
-        </label>
-        <div style="display:flex;gap:8px">
-          <label class="field" style="flex:1"><span>خط العرض</span><input name="lat" inputmode="decimal" value="${areas.default_area ? areas.default_area.lat : ''}" required /></label>
-          <label class="field" style="flex:1"><span>خط الطول</span><input name="lng" inputmode="decimal" value="${areas.default_area ? areas.default_area.lng : ''}" required /></label>
-        </div>
-        <label class="field"><span>نصف القطر (متر)</span><input name="radius_m" inputmode="numeric" value="${areas.default_area ? areas.default_area.radius_m : areas.default_radius}" required /></label>
-        <button type="button" class="btn btn-outline" id="useMyLocation">استخدم موقعي الحالي</button>
-        <button type="submit" class="btn btn-primary">حفظ النطاق</button>
-      </form>
-      <div class="geo-note" style="margin-top:8px">لما الموظف يخرج بره النطاق، الأدمن بيوصله إشعار جوه التطبيق بعد فترة سماح دقيقة تقريبًا عشان قراءة GPS واحدة مش دقيقة متعملش إنذار كاذب.</div>
-    </details>` : '';
-
+  const areaForm = '';
   body.innerHTML = `
-    <div class="card-title" style="margin-bottom:8px"><h2 style="font-size:15px">مين حاضر دلوقتي</h2><span class="sub">${data.rows.length}</span></div>
+    <div class="card-title" style="margin-bottom:8px"><h2 style="font-size:15px">${t("مين حاضر دلوقتي")}</h2><span class="sub">${data.rows.length}</span></div>
     ${rowsHtml}
     ${areaForm}`;
 
@@ -881,15 +851,15 @@ async function adminLocation(body) {
       const id = btn.dataset.trail;
       const box = document.getElementById(`trail-${id}`);
       if (box.dataset.open === '1') { box.innerHTML = ''; box.dataset.open = '0'; return; }
-      box.innerHTML = '<div class="empty">جاري التحميل…</div>';
+      box.innerHTML = t("<div class=\"empty\">جاري التحميل…</div>");
       try {
         const trail = await api(`/api/admin/location/${id}`);
         box.dataset.open = '1';
-        if (!trail.pings.length) { box.innerHTML = '<div class="empty">مفيش قراءات لسه.</div>'; return; }
+        if (!trail.pings.length) { box.innerHTML = t("<div class=\"empty\">مفيش قراءات لسه.</div>"); return; }
         const items = trail.pings.slice(-60).map((p) => `<div style="display:flex;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid var(--line)">
           <span style="font-size:12px">${new Date(p.recorded_at).toLocaleTimeString('en-GB', { timeZone: TZ, hour12: false })}</span>
-          <span style="font-size:12px">${p.distance_m == null ? '—' : `${p.distance_m} م`}${p.in_range === 0 ? ' · خارج' : ''}</span>
-          <a href="${p.map_url}" target="_blank" rel="noopener" style="font-size:12px">خريطة</a>
+          <span style="font-size:12px">${p.distance_m == null ? '—' : t("{1} م", { p1: (p.distance_m) })}${p.in_range === 0 ? t(" · خارج") : ''}</span>
+          <a href="${p.map_url}" target="_blank" rel="noopener" style="font-size:12px">${t("خريطة")}</a>
         </div>`).join('');
         box.innerHTML = `<div style="margin-top:10px">${items}</div>`;
       } catch (err) {
@@ -898,42 +868,182 @@ async function adminLocation(body) {
     };
   });
 
-  const form = $('#areaForm');
-  if (form) {
-    $('#useMyLocation').onclick = async () => {
-      try {
-        const geo = await getPosition();
-        form.lat.value = geo.lat;
-        form.lng.value = geo.lng;
-        toast('تم جلب موقعك الحالي');
-      } catch (err) { toast(err.message, 'error'); }
+}
+
+/* ---------------- الإعدادات ---------------- */
+function viewSettings() {
+  const lang = I18N.getLang();
+  return `
+    <div class="card">
+      <div class="card-title"><h2>${t("الإعدادات")}</h2><span class="sub">${esc(roleLabel(state.me.role))}</span></div>
+      <div class="row-item">
+        <span class="t2">${t("اللغة")}</span>
+        <div style="display:flex;gap:6px">
+          <button class="btn btn-sm ${lang === 'ar' ? 'btn-primary' : 'btn-outline'}" data-lang="ar">العربية</button>
+          <button class="btn btn-sm ${lang === 'en' ? 'btn-primary' : 'btn-outline'}" data-lang="en">English</button>
+        </div>
+      </div>
+      <p class="geo-note">${t("تغيير اللغة بيغير اتجاه الصفحة كلها فورًا.")}</p>
+    </div>
+
+    <div class="card">
+      <div class="card-title"><h2>${t("كلمة المرور")}</h2></div>
+      <form id="pwForm" class="form-grid">
+        <label class="field"><span>${t("كلمة المرور الحالية")}</span><input type="password" name="current_password" required /></label>
+        <label class="field"><span>${t("كلمة المرور الجديدة")}</span><input type="password" name="new_password" minlength="8" required /></label>
+        <button class="btn btn-outline" type="submit">${t("حفظ")}</button>
+      </form>
+    </div>
+
+    <div class="card">
+      <div class="card-title"><h2>${t("الإشعارات")}</h2></div>
+      <p class="geo-note">${t("كل الإشعارات بتوصل جوه التطبيق بس — مفيش رسائل SMS ولا بوش خارجي.")}</p>
+      <form id="prefsForm" class="form-grid">
+        <label class="switch-row"><input type="checkbox" name="notify_requests" /> <span>${t("إشعارات الطلبات")}</span></label>
+        <label class="switch-row"><input type="checkbox" name="notify_geofence" /> <span>${t("إشعارات الخروج من النطاق")}</span></label>
+        <label class="switch-row"><input type="checkbox" name="notify_offline" /> <span>${t("إشعارات انقطاع الاتصال")}</span></label>
+        <button class="btn btn-primary" type="submit">${t("حفظ")}</button>
+      </form>
+    </div>
+
+    ${can('admin.location.manage') ? '<div class="card" id="workAreaCard"><div class="empty">…</div></div><div class="card" id="adminSettingsCard"></div>' : ''}`;
+}
+
+async function loadSettings() {
+  document.querySelectorAll('[data-lang]').forEach((b) => {
+    b.onclick = async () => {
+      const lang = b.dataset.lang;
+      if (lang === I18N.getLang()) return;
+      I18N.setLang(lang);
+      try { await api('/api/lang', { method: 'POST', body: { lang } }); } catch (e) { /* ignore */ }
+      render();
     };
-    form.onsubmit = async (e) => {
+  });
+
+  const pw = $('#pwForm');
+  if (pw) {
+    pw.onsubmit = async (e) => {
       e.preventDefault();
-      const fd = new FormData(form);
-      const payload = {
-        user_id: fd.get('user_id') || null,
-        lat: Number(fd.get('lat')),
-        lng: Number(fd.get('lng')),
-        radius_m: Number(fd.get('radius_m')),
-      };
       try {
-        await api('/api/admin/work-areas', { method: 'POST', body: payload });
-        toast('تم حفظ النطاق');
-        render();
+        await api('/api/change-password', { method: 'POST', body: Object.fromEntries(new FormData(e.target)) });
+        toast(t("تم تغيير كلمة المرور"));
+        e.target.reset();
       } catch (err) { toast(err.message, 'error'); }
     };
   }
+
+  const prefsForm = $('#prefsForm');
+  if (prefsForm) {
+    try {
+      const prefs = await api('/api/prefs');
+      ['notify_requests', 'notify_geofence', 'notify_offline'].forEach((k) => {
+        const el = prefsForm.elements[k];
+        if (el) el.checked = !!prefs.prefs[k];
+      });
+    } catch (e) { /* ignore */ }
+    prefsForm.onsubmit = async (e) => {
+      e.preventDefault();
+      const body = {
+        notify_requests: prefsForm.elements.notify_requests.checked,
+        notify_geofence: prefsForm.elements.notify_geofence.checked,
+        notify_offline: prefsForm.elements.notify_offline.checked,
+      };
+      try {
+        await api('/api/prefs', { method: 'POST', body });
+        toast(t("تم حفظ الإعدادات"));
+      } catch (err) { toast(err.message, 'error'); }
+    };
+  }
+
+  if (can('admin.location.manage')) {
+    const card = $('#workAreaCard');
+    try {
+      const areas = await api('/api/admin/work-areas');
+      card.innerHTML = `<div class="card-title"><h2>${t("نطاق العمل")}</h2><span class="sub">${areas.default_area ? t("{1} متر", { p1: areas.default_area.radius_m }) : t("مش متحدد")}</span></div>` + workAreaFormHtml(areas);
+      bindWorkAreaForm(card, areas);
+    } catch (e) { card.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+
+    const adminCard = $('#adminSettingsCard');
+    try {
+      const cfg = await api('/api/admin/settings');
+      adminCard.innerHTML = `
+        <div class="card-title"><h2>${t("إعدادات الأدمن")}</h2></div>
+        <form id="adminCfgForm" class="form-grid">
+          <label class="field"><span>${t("نصف القطر الافتراضي (متر)")}</span><input name="default_radius" inputmode="numeric" value="${cfg.default_radius}" required /></label>
+          <label class="field"><span>${t("مين يوصلهم إشعار الخروج من النطاق؟")}</span>
+            <select name="alert_audience">
+              <option value="admins" ${cfg.alert_audience === 'admins' ? 'selected' : ''}>${t("الأدمن بس")}</option>
+              <option value="both" ${cfg.alert_audience === 'both' ? 'selected' : ''}>${t("الأدمن والموظف نفسه")}</option>
+            </select>
+          </label>
+          <button class="btn btn-primary" type="submit">${t("حفظ إعدادات الأدمن")}</button>
+        </form>`;
+      $('#adminCfgForm').onsubmit = async (e) => {
+        e.preventDefault();
+        const fd = new FormData(e.target);
+        try {
+          await api('/api/admin/settings', { method: 'POST', body: { default_radius: Number(fd.get('default_radius')), alert_audience: fd.get('alert_audience') } });
+          toast(t("تم الحفظ"));
+        } catch (err) { toast(err.message, 'error'); }
+      };
+    } catch (e) { adminCard.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+  }
+}
+
+function workAreaFormHtml(areas) {
+  const d = areas.default_area;
+  return `
+    <form id="areaForm" class="form-grid" style="margin-top:10px">
+      <label class="field"><span>${t("لمين؟")}</span>
+        <select name="user_id">
+          <option value="">${t("النطاق الافتراضي لكل الموظفين")}</option>
+          ${areas.users.filter((u) => u.active).map((u) => `<option value="${u.id}">${esc(u.name)}${u.override ? t(" (مخصص)") : ''}</option>`).join('')}
+        </select>
+      </label>
+      <div style="display:flex;gap:8px">
+        <label class="field" style="flex:1"><span>${t("خط العرض")}</span><input name="lat" inputmode="decimal" value="${d ? d.lat : ''}" required /></label>
+        <label class="field" style="flex:1"><span>${t("خط الطول")}</span><input name="lng" inputmode="decimal" value="${d ? d.lng : ''}" required /></label>
+      </div>
+      <label class="field"><span>${t("نصف القطر (متر)")}</span><input name="radius_m" inputmode="numeric" value="${d ? d.radius_m : areas.default_radius}" required /></label>
+      <button type="button" class="btn btn-outline" id="useMyLocation">${t("استخدم موقعي الحالي")}</button>
+      <button type="submit" class="btn btn-primary">${t("حفظ النطاق")}</button>
+    </form>
+    <div class="geo-note" style="margin-top:8px">${t("لما الموظف يخرج بره النطاق، الأدمن بيوصله إشعار جوه التطبيق بعد فترة سماح دقيقة تقريبًا عشان قراءة GPS واحدة مش دقيقة متعملش إنذار كاذب.")}</div>`;
+}
+
+function bindWorkAreaForm(root, areas) {
+  const form = root.querySelector('#areaForm');
+  if (!form) return;
+  root.querySelector('#useMyLocation').onclick = async () => {
+    try {
+      const geo = await getPosition();
+      form.lat.value = geo.lat;
+      form.lng.value = geo.lng;
+      toast(t("تم جلب موقعك الحالي"));
+    } catch (err) { toast(err.message, 'error'); }
+  };
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const fd = new FormData(form);
+    try {
+      await api('/api/admin/work-areas', {
+        method: 'POST',
+        body: { user_id: fd.get('user_id') || null, lat: Number(fd.get('lat')), lng: Number(fd.get('lng')), radius_m: Number(fd.get('radius_m')) },
+      });
+      toast(t("تم حفظ النطاق"));
+      render();
+    } catch (err) { toast(err.message, 'error'); }
+  };
 }
 
 /* ---------------- router ---------------- */
 const VIEWS = {
   today: viewToday, history: viewHistory, leave: viewLeave,
-  notifications: viewNotifications, profile: viewProfile, admin: viewAdmin,
+  notifications: viewNotifications, profile: viewProfile, settings: viewSettings, admin: viewAdmin,
 };
 const LOADERS = {
   today: loadToday, history: loadHistory, leave: loadLeave,
-  notifications: loadNotifications, profile: loadProfile, admin: loadAdmin,
+  notifications: loadNotifications, profile: loadProfile, settings: loadSettings, admin: loadAdmin,
 };
 
 async function render() {
@@ -947,7 +1057,7 @@ async function render() {
   $('#topDate').textContent = dayLabel(new Date().toISOString().slice(0, 10));
   $('#userName').textContent = state.me.name;
   $('#avatar').textContent = state.me.name.trim().charAt(0);
-  $('#greeting').textContent = state.me.role === 'admin' ? 'أهلاً يا مدير' : (state.me.role === 'supervisor' ? 'أهلاً يا مشرف' : 'أهلاً بيك');
+  $('#greeting').textContent = state.me.role === 'admin' ? t("أهلاً يا مدير") : (state.me.role === 'supervisor' ? t("أهلاً يا مشرف") : t("أهلاً بيك"));
   if (state.tab === 'today') startClock();
   try {
     await LOADERS[state.tab]();
@@ -962,7 +1072,7 @@ function startClock() {
   const tick = () => {
     const now = new Date();
     timeEl.textContent = now.toLocaleTimeString('en-GB', { timeZone: TZ, hour12: false });
-    dateEl.textContent = new Intl.DateTimeFormat('ar-EG-u-nu-latn', {
+    dateEl.textContent = new Intl.DateTimeFormat(locale(), {
       weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: TZ,
     }).format(now);
   };
@@ -990,6 +1100,10 @@ function showLogin() {
 }
 
 async function showApp(user) {
+  if (user && user.lang && user.lang !== I18N.getLang()) {
+    I18N.setLang(user.lang);
+    applyStaticI18n();
+  }
   state.me = user;
   $('#authView').classList.add('hidden');
   $('#appView').classList.remove('hidden');
@@ -1027,6 +1141,22 @@ async function logout() {
 window.addEventListener('online', () => { flushQueue().catch(() => {}); });
 window.addEventListener('offline', () => { track.offline = true; renderTrackBanner(); });
 
+/* ---------------- نصوص ثابتة (شاشة الدخول والعنوان) ---------------- */
+function applyStaticI18n() {
+  const en = I18N.getLang() === 'en';
+  document.title = en ? 'Workforce Attendance' : 'تطبيق الحضور';
+  const set = (sel, text) => { const el = $(sel); if (el) el.textContent = text; };
+  set('#appTitle', en ? 'Workforce Attendance' : 'تطبيق الحضور');
+  set('#appSubtitle', t('تسجيل الحضور والانصراف'));
+  set('#lblUsername', t('اسم المستخدم'));
+  set('#lblPassword', t('كلمة المرور'));
+  set('#loginBtn', t('دخول'));
+  document.querySelectorAll('.auth-lang .lang-btn').forEach((b) => {
+    b.classList.toggle('active', b.dataset.lang === I18N.getLang());
+    b.onclick = () => { I18N.setLang(b.dataset.lang); applyStaticI18n(); };
+  });
+}
+
 /* ---------------- PWA ---------------- */
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
@@ -1035,6 +1165,7 @@ if ('serviceWorker' in navigator) {
 }
 
 (async function boot() {
+  applyStaticI18n();
   bindLogin();
   try {
     const data = await api('/api/me');

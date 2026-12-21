@@ -277,3 +277,17 @@ table.table tr:last-child td { border-bottom: none; }
 .inline-note { display: flex; gap: 6px; margin-top: 8px; }
 .inline-note input { flex: 1; padding: 9px 11px; border: 1px solid var(--line); border-radius: 10px; background: #f8fbfa; }
 .section-label { font-size: 12px; font-weight: 800; color: var(--muted); margin: 16px 0 8px; }
+
+
+/* ---------- اللغة والاتجاه ---------- */
+.auth-lang { display: flex; gap: 6px; justify-content: flex-end; margin-bottom: 10px; }
+html[dir="ltr"] .auth-lang { justify-content: flex-end; }
+.lang-btn {
+  border: 1px solid var(--line); background: #fff; color: var(--ink);
+  border-radius: 999px; padding: 5px 12px; font-size: 12px; font-weight: 700; cursor: pointer;
+}
+.lang-btn.active { background: var(--brand, #0f766e); color: #fff; border-color: transparent; }
+.switch-row { display: flex; align-items: center; gap: 8px; font-size: 13px; }
+.switch-row input { width: 18px; height: 18px; }
+.btn-sm { padding: 6px 12px; font-size: 12.5px; }
+html[dir="ltr"] .bottom-nav, html[dir="ltr"] .tabs { direction: ltr; }

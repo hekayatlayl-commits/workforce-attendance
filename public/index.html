@@ -19,21 +19,25 @@
 
   <section id="authView" class="auth hidden">
     <div class="auth-card">
+      <div class="auth-lang">
+        <button type="button" class="lang-btn" data-lang="ar">العربية</button>
+        <button type="button" class="lang-btn" data-lang="en">English</button>
+      </div>
       <div class="brand">
         <div class="brand-logo">bc</div>
         <div>
-          <h1>Workforce Attendance</h1>
-          <p>تسجيل الحضور والانصراف</p>
+          <h1 id="appTitle">Workforce Attendance</h1>
+          <p id="appSubtitle">تسجيل الحضور والانصراف</p>
         </div>
       </div>
       <form id="loginForm" autocomplete="on">
         <label class="field">
-          <span>اسم المستخدم</span>
-          <input name="username" autocomplete="username" required />
+          <span id="lblUsername">اسم المستخدم</span>
+          <input name="username" id="inpUsername" autocomplete="username" required />
         </label>
         <label class="field">
-          <span>كلمة المرور</span>
-          <input name="password" type="password" autocomplete="current-password" required />
+          <span id="lblPassword">كلمة المرور</span>
+          <input name="password" id="inpPassword" type="password" autocomplete="current-password" required />
         </label>
         <button class="btn btn-primary" type="submit" id="loginBtn">دخول</button>
       </form>
@@ -56,6 +60,7 @@
     <nav class="bottom-nav" id="nav"></nav>
   </div>
 
+  <script src="/i18n.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

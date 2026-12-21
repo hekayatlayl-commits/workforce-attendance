@@ -150,6 +150,14 @@ ALTER TABLE attendance ADD COLUMN IF NOT EXISTS geofence_out_count INTEGER NOT N
 ALTER TABLE attendance ADD COLUMN IF NOT EXISTS geofence_alerted_at TEXT;
 ALTER TABLE attendance ADD COLUMN IF NOT EXISTS last_ping_at TEXT;
 ALTER TABLE attendance ADD COLUMN IF NOT EXISTS offline_alerted_at TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS lang TEXT NOT NULL DEFAULT 'ar';
+ALTER TABLE users ADD COLUMN IF NOT EXISTS notify_requests INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS notify_geofence INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS notify_offline INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE notifications ADD COLUMN IF NOT EXISTS title_en TEXT;
+ALTER TABLE notifications ADD COLUMN IF NOT EXISTS body_en TEXT;
+ALTER TABLE permissions ADD COLUMN IF NOT EXISTS label_en TEXT;
+ALTER TABLE permissions ADD COLUMN IF NOT EXISTS description_en TEXT;
 `;
 
 const ID_TABLES = ['users', 'attendance', 'leave_requests', 'correction_requests', 'notifications'];

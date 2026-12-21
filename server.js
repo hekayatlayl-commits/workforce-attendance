@@ -6,6 +6,7 @@ const { hashPassword, verifyPassword, newToken } = require('./src/auth');
 const t = require('./src/time');
 const { seed } = require('./src/seed');
 const perms = require('./src/permissions');
+const { localize, leaveType } = require('./src/i18n');
 
 const PORT = Number(process.env.PORT || 3000);
 const WORK_START = process.env.WORK_START || '09:00';
@@ -65,6 +66,12 @@ async function publicUser(u) {
     id: u.id, name: u.name, username: u.username, role: u.role,
     employee_code: u.employee_code, job_title: u.job_title,
     department: u.department, email: u.email, phone: u.phone, active: !!u.active,
+    lang: u.lang || 'ar',
+    prefs: {
+      notify_requests: u.notify_requests === undefined ? true : !!u.notify_requests,
+      notify_geofence: u.notify_geofence === undefined ? true : !!u.notify_geofence,
+      notify_offline: u.notify_offline === undefined ? true : !!u.notify_offline,
+    },
     permissions: await perms.listFor(u.id),
   };
 }
@@ -78,8 +85,20 @@ app.use(async (req, res, next) => {
       WHERE s.token = ? AND s.expires_at > ?`).get(token, nowIso());
     if (row && row.active) req.user = row;
   }
+  req.lang = req.user ? (req.user.lang || 'ar') : (String(req.headers['x-lang'] || (req.body && req.body.lang) || 'ar').toLowerCase() === 'en' ? 'en' : 'ar');
   next();
   } catch (e) { next(e); }
+});
+
+app.use((req, res, next) => {
+  const original = res.json.bind(res);
+  res.json = (body) => {
+    if (body && typeof body === 'object' && typeof body.error === 'string') {
+      body = { ...body, error: localize(req.lang, body.error) };
+    }
+    return original(body);
+  };
+  next();
 });
 
 function requireAuth(req, res, next) {
@@ -87,9 +106,14 @@ function requireAuth(req, res, next) {
   next();
 }
 
-async function notify(userId, title, body) {
-  await db.prepare('INSERT INTO notifications (user_id, title, body, created_at) VALUES (?,?,?,?)')
-    .run(userId, title, body || null, nowIso());
+async function notify(userId, title, body, titleEn, bodyEn, category) {
+  if (category) {
+    const u = await db.prepare('SELECT notify_requests, notify_geofence, notify_offline FROM users WHERE id = ?').get(userId);
+    const prefs = { requests: u && u.notify_requests, geofence: u && u.notify_geofence, offline: u && u.notify_offline };
+    if (prefs[category] === 0) return;
+  }
+  await db.prepare('INSERT INTO notifications (user_id, title, body, title_en, body_en, created_at) VALUES (?,?,?,?,?,?)')
+    .run(userId, title, body || null, titleEn || null, bodyEn || null, nowIso());
 }
 
 const LEAVE_TYPES = {
@@ -248,7 +272,7 @@ app.get('/api/today', requireAuth, async (req, res) => {
     work_start: WORK_START,
     standard_hours: STANDARD_MIN / 60,
     record: recordView(record),
-    on_leave: leave ? LEAVE_TYPES[leave.type] || leave.type : null,
+    on_leave: leave ? leaveType(req.lang, leave.type) : null,
     can_check_in: (!record || !record.check_in_at) && await perms.has(req.user.id, 'attendance.check_in'),
     can_check_out: !!(record && record.check_in_at && !record.check_out_at) && await perms.has(req.user.id, 'attendance.check_out'),
   });
@@ -277,7 +301,9 @@ app.post('/api/check-in', perms.requirePerm('attendance.check_in'), async (req, 
       VALUES (?,?,?,?,?,?)`).run(req.user.id, today, at, geo.lat, geo.lng, geo.accuracy);
   }
   const late = t.lateMinutes(at, WORK_START);
-  if (late > 0) await notify(req.user.id, 'تسجيل حضور متأخر', `سجّلت حضور ${t.timeHM(new Date(at))}، يعني متأخر ${late} دقيقة عن ${WORK_START}.`);
+  if (late > 0) await notify(req.user.id,
+    'تسجيل حضور متأخر', `سجّلت حضور ${t.timeHM(new Date(at))}، يعني متأخر ${late} دقيقة عن ${WORK_START}.`,
+    'Late check-in', `You checked in at ${t.timeHM(new Date(at))}, which is ${late} minutes after ${WORK_START}.`);
   res.json({ record: recordView(await getRecord(req.user.id, today)), late_minutes: late });
 });
 
@@ -303,7 +329,7 @@ app.get('/api/history', perms.requirePerm('attendance.history_own'), async (req,
 // ---------- requests (employee) ----------
 app.get('/api/leaves', requireAuth, async (req, res) => {
   const rows = await db.prepare('SELECT * FROM leave_requests WHERE user_id = ? ORDER BY created_at DESC').all(req.user.id);
-  res.json({ rows: rows.map((r) => ({ ...r, type_label: LEAVE_TYPES[r.type] || r.type })) });
+  res.json({ rows: rows.map((r) => ({ ...r, type_label: leaveType(req.lang, r.type) })) });
 });
 
 app.post('/api/leaves', perms.requirePerm('leave.submit'), async (req, res) => {
@@ -318,7 +344,11 @@ app.post('/api/leaves', perms.requirePerm('leave.submit'), async (req, res) => {
   await db.prepare(`INSERT INTO leave_requests (user_id, type, start_date, end_date, reason, status, created_at)
     VALUES (?,?,?,?,?, 'pending', ?)`).run(req.user.id, type, start, end, reason, nowIso());
   const admins = await db.prepare("SELECT id FROM users WHERE role = 'admin' AND active = 1").all();
-  for (const a of admins) await notify(a.id, 'طلب إجازة جديد', `${req.user.name} قدّم طلب ${LEAVE_TYPES[type]} من ${start} إلى ${end}.`);
+  for (const a of admins) {
+    await notify(a.id,
+      'طلب إجازة جديد', `${req.user.name} قدّم طلب ${leaveType('ar', type)} من ${start} إلى ${end}.`,
+      'New leave request', `${req.user.name} submitted a ${leaveType('en', type)} request from ${start} to ${end}.`, 'requests');
+  }
   res.status(201).json({ ok: true });
 });
 
@@ -341,15 +371,27 @@ app.post('/api/corrections', perms.requirePerm('correction.submit'), async (req,
   await db.prepare(`INSERT INTO correction_requests (user_id, work_date, check_in_time, check_out_time, reason, status, created_at)
     VALUES (?,?,?,?,?, 'pending', ?)`).run(req.user.id, workDate, inTime, outTime, reason, nowIso());
   const admins = await db.prepare("SELECT id FROM users WHERE role = 'admin' AND active = 1").all();
-  for (const a of admins) await notify(a.id, 'طلب تصحيح جديد', `${req.user.name} طلب تصحيح سجل يوم ${workDate}.`);
+  for (const a of admins) {
+    await notify(a.id,
+      'طلب تصحيح جديد', `${req.user.name} طلب تصحيح سجل يوم ${workDate}.`,
+      'New correction request', `${req.user.name} requested a correction for ${workDate}.`, 'requests');
+  }
   res.status(201).json({ ok: true });
 });
 
 // ---------- notifications ----------
 app.get('/api/notifications', requireAuth, async (req, res) => {
   const rows = await db.prepare('SELECT * FROM notifications WHERE user_id = ? ORDER BY created_at DESC LIMIT 60').all(req.user.id);
+  const en = req.lang === 'en';
   res.json({
-    rows: rows.map((r) => ({ ...r, is_read: !!r.read_at })),
+    rows: rows.map((r) => ({
+      id: r.id,
+      title: en ? (r.title_en || r.title) : r.title,
+      body: en ? (r.body_en || r.body) : r.body,
+      read_at: r.read_at,
+      created_at: r.created_at,
+      is_read: !!r.read_at,
+    })),
     unread: rows.filter((r) => !r.read_at).length,
   });
 });
@@ -404,7 +446,8 @@ app.post('/api/admin/employees', perms.requirePerm('admin.employees.manage'), as
   } else {
     await perms.grantDefaults(newId, role);
   }
-  await notify(newId, 'أهلاً بيك في التطبيق', 'تم إنشاء حسابك. سجّل حضورك أول ما توصل.');
+  await notify(newId, 'أهلاً بيك في التطبيق', 'تم إنشاء حسابك. سجّل حضورك أول ما توصل.',
+    'Welcome', 'Your account was created. Check in as soon as you arrive.');
   res.status(201).json({ id: Number(info.lastInsertRowid) });
 });
 
@@ -417,7 +460,7 @@ app.patch('/api/admin/employees/:id', perms.requirePerm('admin.employees.manage'
     if (!['admin', 'supervisor', 'employee'].includes(req.body.role)) return res.status(400).json({ error: 'الدور غير معروف.' });
     if (user.id === req.user.id) return res.status(400).json({ error: 'مينفعش تغيّر لافتة دور حسابك إنت.' });
     await db.prepare('UPDATE users SET role = ? WHERE id = ?').run(req.body.role, id);
-    await notify(id, 'تم تحديث دورك', 'الدور الجديد بيظهر في الملف الشخصي.');
+    await notify(id, 'تم تحديث دورك', 'الدور الجديد بيظهر في الملف الشخصي.', 'Your role label was updated', 'The new label appears on your profile.');
   }
 
   if (typeof req.body?.active === 'boolean') {
@@ -485,7 +528,7 @@ app.post('/api/admin/attendance/:id/overtime', perms.requirePerm('admin.overtime
   if (!row) return res.status(404).json({ error: 'السجل مش موجود.' });
   const approved = !!req.body?.approved;
   await db.prepare('UPDATE attendance SET overtime_approved = ? WHERE id = ?').run(approved ? 1 : 0, id);
-  if (approved) await notify(row.user_id, 'تم اعتماد العمل الإضافي', `تم اعتماد الإضافي ليوم ${row.work_date}.`);
+  if (approved) await notify(row.user_id, 'تم اعتماد العمل الإضافي', `تم اعتماد الإضافي ليوم ${row.work_date}.`, 'Overtime approved', `Overtime for ${row.work_date} was approved.`);
   res.json({ ok: true });
 });
 
@@ -495,7 +538,7 @@ app.get('/api/admin/requests', perms.requirePerm('admin.requests.review'), async
   const corrections = await db.prepare(`SELECT c.*, u.name AS employee_name, u.employee_code
     FROM correction_requests c JOIN users u ON u.id = c.user_id ORDER BY (c.status = 'pending') DESC, c.created_at DESC`).all();
   res.json({
-    leaves: leaves.map((r) => ({ ...r, type_label: LEAVE_TYPES[r.type] || r.type })),
+    leaves: leaves.map((r) => ({ ...r, type_label: leaveType(req.lang, r.type) })),
     corrections,
   });
 });
@@ -511,8 +554,11 @@ app.post('/api/admin/requests/leave/:id', perms.requirePerm('admin.requests.revi
   const status = action === 'approve' ? 'approved' : 'rejected';
   await db.prepare('UPDATE leave_requests SET status = ?, admin_note = ?, reviewed_by = ?, reviewed_at = ? WHERE id = ?')
     .run(status, note, req.user.id, nowIso(), id);
-  await notify(row.user_id, status === 'approved' ? 'تمت الموافقة على طلب إجازتك' : 'طلب إجازتك اترفض',
-    `${LEAVE_TYPES[row.type] || row.type} من ${row.start_date} إلى ${row.end_date}.${note ? ` ملاحظة: ${note}` : ''}`);
+  await notify(row.user_id,
+    status === 'approved' ? 'تمت الموافقة على طلب إجازتك' : 'طلب إجازتك اترفض',
+    `${leaveType('ar', row.type)} من ${row.start_date} إلى ${row.end_date}.${note ? ` ملاحظة: ${note}` : ''}`,
+    status === 'approved' ? 'Your leave request was approved' : 'Your leave request was rejected',
+    `${leaveType('en', row.type)} from ${row.start_date} to ${row.end_date}.${note ? ` Note: ${note}` : ''}`);
   res.json({ ok: true });
 });
 
@@ -541,8 +587,11 @@ app.post('/api/admin/requests/correction/:id', perms.requirePerm('admin.requests
 
   await db.prepare('UPDATE correction_requests SET status = ?, admin_note = ?, reviewed_by = ?, reviewed_at = ? WHERE id = ?')
     .run(status, note, req.user.id, nowIso(), id);
-  await notify(row.user_id, status === 'approved' ? 'تم تصحيح سجلك' : 'طلب التصحيح اترفض',
-    `يوم ${row.work_date}.${note ? ` ملاحظة: ${note}` : ''}`);
+  await notify(row.user_id,
+    status === 'approved' ? 'تم تصحيح سجلك' : 'طلب التصحيح اترفض',
+    `يوم ${row.work_date}.${note ? ` ملاحظة: ${note}` : ''}`,
+    status === 'approved' ? 'Your record was corrected' : 'Your correction request was rejected',
+    `${row.work_date}.${note ? ` Note: ${note}` : ''}`);
   res.json({ ok: true });
 });
 
@@ -580,8 +629,65 @@ app.post('/api/admin/permissions', perms.requirePerm('admin.permissions.manage')
   if (granted) await perms.grant(userId, key, req.user.id);
   else await perms.revoke(userId, key);
   const label = (perms.CATALOG.find((p) => p.key === key) || {}).label || key;
-  await notify(userId, granted ? 'تم منحك صلاحية جديدة' : 'تم سحب صلاحية من حسابك', label);
+  const permDef = perms.CATALOG.find((p) => p.key === key) || {};
+  await notify(userId,
+    granted ? 'تم منحك صلاحية جديدة' : 'تم سحب صلاحية من حسابك',
+    (req.lang === 'en' ? permDef.label_en : permDef.label) || label,
+    granted ? 'You were granted a new permission' : 'A permission was removed from your account',
+    permDef.label_en || label);
   res.json({ ok: true, permissions: await perms.listFor(userId) });
+});
+
+// ---------- تفضيلات المستخدم واللغة ----------
+app.post('/api/lang', requireAuth, async (req, res) => {
+  const lang = String(req.body?.lang || '').toLowerCase() === 'en' ? 'en' : 'ar';
+  await db.prepare('UPDATE users SET lang = ? WHERE id = ?').run(lang, req.user.id);
+  req.user.lang = lang;
+  res.json({ ok: true, lang });
+});
+
+app.get('/api/prefs', requireAuth, async (req, res) => {
+  const u = await db.prepare('SELECT notify_requests, notify_geofence, notify_offline FROM users WHERE id = ?').get(req.user.id);
+  res.json({
+    prefs: {
+      notify_requests: !!u.notify_requests,
+      notify_geofence: !!u.notify_geofence,
+      notify_offline: !!u.notify_offline,
+    },
+  });
+});
+
+app.post('/api/prefs', requireAuth, async (req, res) => {
+  const b = req.body || {};
+  const val = (k) => (b[k] === undefined ? null : (b[k] ? 1 : 0));
+  const cur = await db.prepare('SELECT notify_requests, notify_geofence, notify_offline FROM users WHERE id = ?').get(req.user.id);
+  await db.prepare('UPDATE users SET notify_requests = ?, notify_geofence = ?, notify_offline = ? WHERE id = ?')
+    .run(
+      val('notify_requests') === null ? cur.notify_requests : val('notify_requests'),
+      val('notify_geofence') === null ? cur.notify_geofence : val('notify_geofence'),
+      val('notify_offline') === null ? cur.notify_offline : val('notify_offline'),
+      req.user.id,
+    );
+  res.json({ ok: true });
+});
+
+app.get('/api/admin/settings', perms.requirePerm('admin.location.manage'), async (req, res) => {
+  res.json({
+    default_radius: Number(await getSetting('geofence.radius_m')) || DEFAULT_RADIUS_M,
+    alert_audience: (await getSetting('alerts.audience')) || 'admins',
+  });
+});
+
+app.post('/api/admin/settings', perms.requirePerm('admin.location.manage'), async (req, res) => {
+  const radius = Math.round(Number(req.body?.default_radius));
+  const audience = String(req.body?.alert_audience || 'admins');
+  if (!Number.isFinite(radius) || radius < 20 || radius > 20000) {
+    return res.status(400).json({ error: 'نصف القطر لازم يكون بين ٢٠ و٢٠٠٠٠ متر.' });
+  }
+  if (!['admins', 'both'].includes(audience)) return res.status(400).json({ error: 'الإجراء غير معروف.' });
+  await setSetting('geofence.radius_m', radius);
+  await setSetting('alerts.audience', audience);
+  res.json({ ok: true, default_radius: radius, alert_audience: audience });
 });
 
 // ---------- الموقع المباشر والنطاق الجغرافي ----------
@@ -659,7 +765,9 @@ async function checkOfflineShifts() {
   for (const r of rows) {
     const when = r.last_ping_at ? `آخر قراءة كانت ${t.timeHM(new Date(r.last_ping_at))}` : 'مفيش أي قراءة موقع من ساعة الحضور';
     for (const admin of admins) {
-      await notify(admin.id, 'انقطع الاتصال', `${r.name} لسه مسجّل حضور بس مفيش قراءات موقع من أكتر من ٥ دقايق — ${when}.`);
+      await notify(admin.id,
+        'انقطع الاتصال', `${r.name} لسه مسجّل حضور بس مفيش قراءات موقع من أكتر من ٥ دقايق — ${when}.`,
+        'Connection lost', `${r.name} is still checked in but there have been no location readings for over 5 minutes — ${when}.`, 'offline');
     }
     await db.prepare('UPDATE attendance SET offline_alerted_at = ? WHERE id = ?').run(new Date().toISOString(), r.id);
   }
@@ -712,7 +820,14 @@ app.post('/api/location/ping', perms.requirePerm('attendance.location_track'), a
       const admins = await db.prepare(`SELECT DISTINCT u.id FROM user_permissions up JOIN users u ON u.id = up.user_id
         WHERE up.permission_key IN ('admin.records.view_all', 'admin.location.manage') AND u.active = 1`).all();
       for (const admin of admins) {
-        await notify(admin.id, 'خارج النطاق', `${req.user.name} خرج من نطاق العمل الساعة ${t.timeHM(new Date(at))}، بعيد عن المركز ${distance} متر (المسموح ${area.radius_m} متر).`);
+        await notify(admin.id,
+          'خارج النطاق', `${req.user.name} خرج من نطاق العمل الساعة ${t.timeHM(new Date(at))}، بعيد عن المركز ${distance} متر (المسموح ${area.radius_m} متر).`,
+          'Outside the work area', `${req.user.name} left the work area at ${t.timeHM(new Date(at))}, ${distance} m from the centre (allowed ${area.radius_m} m).`, 'geofence');
+      }
+      if ((await getSetting('alerts.audience')) === 'both') {
+        await notify(req.user.id,
+          'خارج النطاق', `انت بره نطاق العمل، بعيد عن المركز ${distance} متر (المسموح ${area.radius_m} متر).`,
+          'Outside the work area', `You are outside the work area, ${distance} m from the centre (allowed ${area.radius_m} m).`, 'geofence');
       }
       await db.prepare('UPDATE attendance SET geofence_alerted_at = ? WHERE id = ?').run(at, rec.id);
       alerted = true;

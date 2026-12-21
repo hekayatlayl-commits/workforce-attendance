@@ -6,26 +6,27 @@ const { db } = require('./db');
  * وبعد كده الأدمن يقدر يفعّلها لأي موظف من غير ما نلمس الكود.
  */
 const CATALOG = [
-  { key: 'attendance.check_in', label: 'تسجيل الحضور', scope: 'employee', description: 'يسجّل حضوره بلوكيشن الجهاز.' },
-  { key: 'attendance.check_out', label: 'تسجيل الانصراف', scope: 'employee', description: 'يسجّل انصرافه بلوكيشن الجهاز.' },
-  { key: 'attendance.history_own', label: 'عرض سجله الشخصي', scope: 'employee', description: 'يشوف سجلات حضوره وملخص شهره.' },
-  { key: 'leave.submit', label: 'تقديم طلب إجازة', scope: 'employee', description: 'يبعت طلب إجازة للأدمن.' },
-  { key: 'correction.submit', label: 'تقديم طلب تصحيح', scope: 'employee', description: 'يطلب تصحيح سجل حضور أو انصراف.' },
-  { key: 'admin.employees.manage', label: 'إدارة الموظفين', scope: 'admin', description: 'إضافة موظف، إيقافه، حذفه، وترقيته لأدمن.' },
-  { key: 'admin.records.view_all', label: 'عرض سجلات الجميع', scope: 'admin', description: 'يشوف سجلات كل الموظفين.' },
-  { key: 'admin.requests.review', label: 'مراجعة الطلبات', scope: 'admin', description: 'يوافق أو يرفض طلبات الإجازة والتصحيح.' },
-  { key: 'admin.overtime.approve', label: 'اعتماد العمل الإضافي', scope: 'admin', description: 'يعتمد ساعات الإضافي في السجلات.' },
-  { key: 'admin.permissions.manage', label: 'إدارة الصلاحيات', scope: 'admin', description: 'يمنح أو يسحب صلاحيات أي حساب.' },
-  { key: 'attendance.location_track', label: 'تتبّع الموقع أثناء الحضور', scope: 'employee', description: 'يبعت موقعه للسيرفر كل شوية وهو مسجّل حضور.' },
-  { key: 'admin.location.manage', label: 'إدارة نطاق العمل والموقع', scope: 'admin', description: 'يحدد مركز نطاق العمل ونصف القطر ويتابع المواقع.' },
+  { key: 'attendance.check_in', label: 'تسجيل الحضور', label_en: 'Check in', scope: 'employee', description: 'يسجّل حضوره بلوكيشن الجهاز.', description_en: 'Records check-in with the device location.' },
+  { key: 'attendance.check_out', label: 'تسجيل الانصراف', label_en: 'Check out', scope: 'employee', description: 'يسجّل انصرافه بلوكيشن الجهاز.', description_en: 'Records check-out with the device location.' },
+  { key: 'attendance.history_own', label: 'عرض سجله الشخصي', label_en: 'View own history', scope: 'employee', description: 'يشوف سجلات حضوره وملخص شهره.', description_en: 'Sees their own records and monthly summary.' },
+  { key: 'leave.submit', label: 'تقديم طلب إجازة', label_en: 'Submit leave request', scope: 'employee', description: 'يبعت طلب إجازة للأدمن.', description_en: 'Sends a leave request to the admin.' },
+  { key: 'correction.submit', label: 'تقديم طلب تصحيح', label_en: 'Submit correction request', scope: 'employee', description: 'يطلب تصحيح سجل حضور أو انصراف.', description_en: 'Requests a correction to a check-in or check-out.' },
+  { key: 'admin.employees.manage', label: 'إدارة الموظفين', label_en: 'Manage employees', scope: 'admin', description: 'إضافة موظف، إيقافه، حذفه، وترقيته لأدمن.', description_en: 'Add, disable, delete employees and change role labels.' },
+  { key: 'admin.records.view_all', label: 'عرض سجلات الجميع', label_en: 'View all records', scope: 'admin', description: 'يشوف سجلات كل الموظفين.', description_en: 'Sees every employee’s records.' },
+  { key: 'admin.requests.review', label: 'مراجعة الطلبات', label_en: 'Review requests', scope: 'admin', description: 'يوافق أو يرفض طلبات الإجازة والتصحيح.', description_en: 'Approves or rejects leave and correction requests.' },
+  { key: 'admin.overtime.approve', label: 'اعتماد العمل الإضافي', label_en: 'Approve overtime', scope: 'admin', description: 'يعتمد ساعات الإضافي في السجلات.', description_en: 'Approves overtime hours in the records.' },
+  { key: 'admin.permissions.manage', label: 'إدارة الصلاحيات', label_en: 'Manage permissions', scope: 'admin', description: 'يمنح أو يسحب صلاحيات أي حساب.', description_en: 'Grants or revokes permissions for any account.' },
+  { key: 'attendance.location_track', label: 'تتبّع الموقع أثناء الحضور', label_en: 'Location tracking while checked in', scope: 'employee', description: 'يبعت موقعه للسيرفر كل شوية وهو مسجّل حضور.', description_en: 'Sends the device location while checked in.' },
+  { key: 'admin.location.manage', label: 'إدارة نطاق العمل والموقع', label_en: 'Manage work area and location', scope: 'admin', description: 'يحدد مركز نطاق العمل ونصف القطر ويتابع المواقع.', description_en: 'Sets the work-area centre and radius, and follows locations.' },
 ];
 
 const KEYS = CATALOG.map((p) => p.key);
 
 async function ensureCatalog() {
-  const stmt = db.prepare(`INSERT INTO permissions (key, label, scope, description) VALUES (?,?,?,?)
-    ON CONFLICT(key) DO UPDATE SET label = excluded.label, scope = excluded.scope, description = excluded.description`);
-  for (const p of CATALOG) await stmt.run(p.key, p.label, p.scope, p.description);
+  const stmt = db.prepare(`INSERT INTO permissions (key, label, label_en, scope, description, description_en) VALUES (?,?,?,?,?,?)
+    ON CONFLICT(key) DO UPDATE SET label = excluded.label, label_en = excluded.label_en, scope = excluded.scope,
+      description = excluded.description, description_en = excluded.description_en`);
+  for (const p of CATALOG) await stmt.run(p.key, p.label, p.label_en, p.scope, p.description, p.description_en);
 }
 
 /**
