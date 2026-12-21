@@ -376,6 +376,7 @@ function adminTabList() {
   if (can('admin.requests.review')) tabs.push(['requests', t("الطلبات")]);
   if (canAny(['admin.records.view_all', 'admin.overtime.approve'])) tabs.push(['records', t("السجلات")]);
   if (canAny(['admin.records.view_all', 'admin.location.manage'])) tabs.push(['location', t("الموقع")]);
+  if (can('admin.records.view_all')) tabs.push(['reports', t("التقارير")]);
   if (can('admin.permissions.manage')) tabs.push(['permissions', t("الصلاحيات")]);
   return tabs;
 }
@@ -401,6 +402,7 @@ async function loadAdmin() {
   const body = $('#adminBody');
   if (state.adminTab === 'employees') return adminEmployees(body);
   if (state.adminTab === 'requests') return adminRequests(body);
+  if (state.adminTab === 'reports') return adminReport(body);
   if (state.adminTab === 'location') return adminLocation(body);
   if (state.adminTab === 'permissions') return adminPermissions(body);
   return adminRecords(body);
@@ -1055,6 +1057,91 @@ function bindWorkAreaForm(root, areas) {
       render();
     } catch (err) { toast(err.message, 'error'); }
   };
+}
+
+/* ---------------- التقارير ---------------- */
+function statusLabel(status) {
+  const map = {
+    present: t("حاضر"),
+    open: t("من غير انصراف"),
+    absent: t("غائب"),
+    leave: t("إجازة"),
+    weekend: t("راحة أسبوعية"),
+  };
+  return map[status] || status;
+}
+
+function statusClass(status) {
+  if (status === 'present') return 'pill';
+  if (status === 'open') return 'pill blue';
+  if (status === 'absent') return 'pill red';
+  if (status === 'leave') return 'pill blue';
+  return 'pill grey';
+}
+
+async function adminReport(body) {
+  if (!state.reportMonth) state.reportMonth = monthNow();
+  const data = await api(`/api/admin/report?user_id=${state.reportUser || 0}&month=${state.reportMonth}`).catch((err) => ({ error: err.message }));
+  if (data.error) {
+    const employees = (await api('/api/admin/employees')).rows;
+    state.reportUser = (employees.find((u) => u.active) || employees[0] || {}).id;
+    if (state.reportUser) return adminReport(body);
+    body.innerHTML = `<div class="empty">${esc(data.error)}</div>`;
+    return;
+  }
+  if (!state.reportUser) state.reportUser = data.user.id;
+  const s = data.summary;
+  const rows = data.days.map((d) => `
+    <tr class="${d.work_day ? '' : 'weekend-row'}">
+      <td>${d.date}<div class="sub" style="font-size:10.5px">${new Intl.DateTimeFormat(locale(), { weekday: 'short' }).format(new Date(`${d.date}T12:00:00Z`))}</div></td>
+      <td><span class="${statusClass(d.status)}"><span class="dot"></span>${esc(statusLabel(d.status))}</span></td>
+      <td>${d.check_in || '—'}</td>
+      <td>${d.check_out || '—'}</td>
+      <td>${d.net_hours == null ? '—' : fmtHours(d.net_hours)}</td>
+      <td>${d.late_minutes || '—'}</td>
+      <td>${d.overtime_approved ? '✓' : ''}</td>
+    </tr>`).join('');
+
+  body.innerHTML = `
+    <div class="report-controls">
+      <label class="field"><span>${t("الموظف")}</span>
+        <select id="repUser">
+          ${data.employees.map((e) => `<option value="${e.id}" ${e.id === data.user.id ? 'selected' : ''}>${esc(e.name)}${e.active ? '' : t(" · موقوف")}</option>`).join('')}
+        </select>
+      </label>
+      <label class="field"><span>${t("الشهر")}</span>
+        <input type="month" id="repMonth" value="${data.month}" />
+      </label>
+    </div>
+    <div style="display:flex;gap:8px;margin:10px 0 12px;flex-wrap:wrap">
+      <a class="btn btn-outline" style="flex:1;text-align:center;text-decoration:none" id="repExcel" href="/api/admin/report.xlsx?user_id=${data.user.id}&month=${data.month}">${t("تصدير Excel")}</a>
+      <button class="btn btn-outline" style="flex:1" id="repPdf">${t("تصدير PDF")}</button>
+    </div>
+    <div id="printArea">
+      <div class="report-head">
+        <h2>${t("كشف شهري")} — ${esc(data.user.name)}</h2>
+        <div class="sub">${esc(data.user.employee_code || '')} · ${data.month}</div>
+      </div>
+      <div class="report-summary">
+        <div><b>${s.present_days}</b><span>${t("أيام الحضور")}</span></div>
+        <div><b>${s.absent_days}</b><span>${t("أيام الغياب")}</span></div>
+        <div><b>${s.leave_days}</b><span>${t("أيام الإجازة")}</span></div>
+        <div><b>${s.late_days}</b><span>${t("أيام التأخير")}</span></div>
+        <div><b>${fmtHours(s.net_hours)}</b><span>${t("صافي الساعات")}</span></div>
+        <div><b>${fmtHours(s.overtime_approved_hours)}</b><span>${t("إجمالي الشهر")}</span></div>
+      </div>
+      <table class="report-table">
+        <thead><tr>
+          <th>${t("اليوم")}</th><th>${t("الحالة")}</th><th>${t("حضور")}</th><th>${t("انصراف")}</th>
+          <th>${t("صافي الساعات")}</th><th>${t("تأخير (دقيقة)")}</th><th>${t("إضافي")}</th>
+        </tr></thead>
+        <tbody>${rows || `<tr><td colspan="7" class="empty">${t("مفيش بيانات للشهر ده.")}</td></tr>`}</tbody>
+      </table>
+    </div>`;
+
+  $('#repUser').onchange = (e) => { state.reportUser = Number(e.target.value); render(); };
+  $('#repMonth').onchange = (e) => { state.reportMonth = e.target.value || monthNow(); render(); };
+  $('#repPdf').onclick = () => window.print();
 }
 
 /* ---------------- router ---------------- */

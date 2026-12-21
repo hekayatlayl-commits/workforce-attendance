@@ -7,6 +7,7 @@ const t = require('./src/time');
 const { seed } = require('./src/seed');
 const perms = require('./src/permissions');
 const { localize, leaveType } = require('./src/i18n');
+const { buildWorkbook } = require('./src/xlsx');
 
 const PORT = Number(process.env.PORT || 3000);
 const WORK_START = process.env.WORK_START || '09:00';
@@ -705,6 +706,107 @@ app.post('/api/admin/settings', perms.requirePerm('admin.location.manage'), asyn
   await setSetting('geofence.radius_m', radius);
   await setSetting('alerts.audience', audience);
   res.json({ ok: true, default_radius: radius, alert_audience: audience });
+});
+
+// ---------- الكشف الشهري والتصدير ----------
+const MONTH_RE = /^\d{4}-\d{2}$/;
+
+async function buildReport(userId, month) {
+  const user = await db.prepare('SELECT id, name, username, employee_code, job_title, department, created_at FROM users WHERE id = ?').get(userId);
+  if (!user) return null;
+  const rows = await db.prepare('SELECT * FROM attendance WHERE user_id = ? AND work_date LIKE ? ORDER BY work_date').all(userId, `${month}-%`);
+  const byDate = new Map(rows.map((r) => [r.work_date, r]));
+  const leaveSet = await approvedLeaveDays(userId, month);
+  const summary = await monthSummary(userId, month);
+  const today = t.dayKey();
+  const days = [];
+  for (const day of t.monthDays(month)) {
+    if (day > today) continue;
+    const rec = byDate.get(day);
+    const workDay = t.isWorkDay(day);
+    let status = 'weekend';
+    if (workDay) {
+      if (rec && rec.check_in_at) status = rec.check_out_at ? 'present' : 'open';
+      else if (leaveSet.has(day)) status = 'leave';
+      else status = 'absent';
+    }
+    const view = recordView(rec);
+    days.push({
+      date: day,
+      weekday: new Date(`${day}T12:00:00Z`).getUTCDay(),
+      work_day: workDay,
+      status,
+      check_in: view ? view.check_in : null,
+      check_out: view ? view.check_out : null,
+      net_hours: view ? view.net_hours : null,
+      late_minutes: view ? view.late_minutes : 0,
+      overtime_approved: view ? view.overtime_approved : false,
+      note: rec ? rec.note : null,
+    });
+  }
+  return { user, month, days, summary };
+}
+
+app.get('/api/admin/report', perms.requirePerm('admin.records.view_all'), async (req, res) => {
+  const month = MONTH_RE.test(String(req.query.month || '')) ? String(req.query.month) : t.monthKey();
+  const userId = Number(req.query.user_id);
+  if (!Number.isFinite(userId) || userId <= 0) return res.status(400).json({ error: 'اختار الموظف.' });
+  const report = await buildReport(userId, month);
+  if (!report) return res.status(404).json({ error: 'الموظف مش موجود.' });
+  const employees = await db.prepare('SELECT id, name, employee_code, active FROM users ORDER BY name').all();
+  res.json({ ...report, employees });
+});
+
+app.get('/api/admin/report.xlsx', perms.requirePerm('admin.records.view_all'), async (req, res) => {
+  const month = MONTH_RE.test(String(req.query.month || '')) ? String(req.query.month) : t.monthKey();
+  const userId = Number(req.query.user_id);
+  if (!Number.isFinite(userId) || userId <= 0) return res.status(400).json({ error: 'اختار الموظف.' });
+  const report = await buildReport(userId, month);
+  if (!report) return res.status(404).json({ error: 'الموظف مش موجود.' });
+  const en = req.lang === 'en';
+  const L = (ar, enText) => (en ? enText : ar);
+  const STATUS = {
+    ar: { present: 'حاضر', open: 'من غير انصراف', absent: 'غائب', leave: 'إجازة', weekend: 'راحة أسبوعية' },
+    en: { present: 'Present', open: 'No check-out', absent: 'Absent', leave: 'Leave', weekend: 'Weekend' },
+  }[en ? 'en' : 'ar'];
+
+  const rows = [];
+  rows.push([{ v: L('كشف حضور شهري', 'Monthly attendance report'), bold: true }]);
+  rows.push([{ v: L('الموظف', 'Employee'), bold: true }, { v: report.user.name }]);
+  rows.push([{ v: L('الكود', 'Code'), bold: true }, { v: report.user.employee_code || '—' }]);
+  rows.push([{ v: L('الشهر', 'Month'), bold: true }, { v: month }]);
+  rows.push([]);
+  rows.push([{ v: L('اليوم', 'Date'), bold: true }, { v: L('الحالة', 'Status'), bold: true }, { v: L('حضور', 'In'), bold: true },
+    { v: L('انصراف', 'Out'), bold: true }, { v: L('صافي الساعات', 'Net hours'), bold: true },
+    { v: L('تأخير (دقيقة)', 'Late (min)'), bold: true }, { v: L('إضافي معتمد', 'Overtime approved'), bold: true },
+    { v: L('ملاحظة', 'Note'), bold: true }]);
+  for (const d of report.days) {
+    rows.push([
+      { v: d.date },
+      { v: STATUS[d.status] || d.status },
+      { v: d.check_in || '' },
+      { v: d.check_out || '' },
+      { v: d.net_hours == null ? '' : d.net_hours, type: 'n' },
+      { v: d.late_minutes || 0, type: 'n' },
+      { v: d.overtime_approved ? L('نعم', 'Yes') : L('لا', 'No') },
+      { v: d.note || '' },
+    ]);
+  }
+  rows.push([]);
+  const s = report.summary;
+  rows.push([{ v: L('حاضر', 'Present days'), bold: true }, { v: s.present_days, type: 'n' }, { v: L('غائب', 'Absent days'), bold: true }, { v: s.absent_days, type: 'n' }]);
+  rows.push([{ v: L('إجازة', 'Leave days'), bold: true }, { v: s.leave_days, type: 'n' }, { v: L('أيام تأخير', 'Late days'), bold: true }, { v: s.late_days, type: 'n' }]);
+  rows.push([{ v: L('صافي ساعات العمل', 'Net hours'), bold: true }, { v: s.net_hours, type: 'n' }, { v: L('إضافي معتمد (ساعات)', 'Approved overtime (h)'), bold: true }, { v: s.overtime_approved_hours, type: 'n' }]);
+
+  const buf = buildWorkbook(rows, {
+    rtl: !en,
+    sheetName: L('كشف الحضور', 'Attendance'),
+    widths: [14, 16, 10, 10, 13, 13, 16, 30],
+  });
+  const safeName = String(report.user.username || 'employee').replace(/[^a-zA-Z0-9_-]/g, '');
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', `attachment; filename="attendance-${safeName}-${month}.xlsx"`);
+  res.send(buf);
 });
 
 // ---------- الموقع المباشر والنطاق الجغرافي ----------

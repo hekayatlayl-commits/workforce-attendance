@@ -291,3 +291,23 @@ html[dir="ltr"] .auth-lang { justify-content: flex-end; }
 .switch-row input { width: 18px; height: 18px; }
 .btn-sm { padding: 6px 12px; font-size: 12.5px; }
 html[dir="ltr"] .bottom-nav, html[dir="ltr"] .tabs { direction: ltr; }
+
+/* ---------- التقارير ---------- */
+.report-controls { display: flex; gap: 8px; }
+.report-controls .field { flex: 1; }
+.report-head { margin: 6px 0 10px; }
+.report-head h2 { font-size: 16px; margin: 0; }
+.report-summary { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 12px; }
+.report-summary > div { background: #f8fafc; border: 1px solid var(--line); border-radius: 12px; padding: 8px; text-align: center; }
+.report-summary b { display: block; font-size: 15px; }
+.report-summary span { font-size: 11px; color: var(--muted, #64748b); }
+.report-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.report-table th, .report-table td { padding: 6px 4px; border-bottom: 1px solid var(--line); text-align: center; }
+.report-table th { font-weight: 700; color: #475569; font-size: 11px; }
+.report-table .weekend-row { opacity: .55; }
+@media print {
+  .topbar, .bottom-nav, .report-controls, #repPdf, #repExcel, #adminTabs, .card-title, .toast { display: none !important; }
+  body { background: #fff; }
+  .card { box-shadow: none; border: none; padding: 0; }
+  .report-table { font-size: 11px; }
+}

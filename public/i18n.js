@@ -227,7 +227,25 @@ const EN = {
  "تسجيل الخروج من كل الأجهزة": "Sign out everywhere",
  "تم تسجيل الخروج من كل الأجهزة": "Signed out on every device",
  "كل الجلسات على كل الأجهزة هتتقفل، وهتحتاج تسجّل دخول تاني.": "All sessions on every device will be closed and you will need to sign in again.",
- "أهلاً {1}": "Hi {1}"
+ "أهلاً {1}": "Hi {1}",
+ "التقارير": "Reports",
+ "كشف شهري": "Monthly report",
+ "تصدير Excel": "Export Excel",
+ "تصدير PDF": "Export PDF",
+ "صافي الساعات": "Net hours",
+ "تأخير (دقيقة)": "Late (min)",
+ "راحة أسبوعية": "Weekend",
+ "من غير انصراف": "No check-out",
+ "إجمالي الشهر": "Month totals",
+ "اختار الموظف": "Choose the employee",
+ "ملاحظة": "Note",
+ "إجمالي ساعات العمل": "Total net hours",
+ "أيام الحضور": "Present days",
+ "أيام الغياب": "Absent days",
+ "أيام الإجازة": "Leave days",
+ "أيام التأخير": "Late days",
+ "مفيش بيانات للشهر ده.": "No data for this month.",
+ "بيتم تجهيز الملف…": "Preparing the file…"
 };
 
 const LANG_KEY = 'wa_lang';
