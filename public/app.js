@@ -874,6 +874,9 @@ async function adminLocation(body) {
 function viewSettings() {
   const lang = I18N.getLang();
   return `
+    ${state.me.must_change_password ? `<div class="card" style="border-right:4px solid #b45309;padding:12px 14px">
+      <b style="font-size:13.5px">${t("لازم تغيّر كلمة المرور قبل ما تبدأ.")}</b>
+    </div>` : ''}
     <div class="card">
       <div class="card-title"><h2>${t("الإعدادات")}</h2><span class="sub">${esc(roleLabel(state.me.role))}</span></div>
       <div class="row-item">
@@ -893,6 +896,10 @@ function viewSettings() {
         <label class="field"><span>${t("كلمة المرور الجديدة")}</span><input type="password" name="new_password" minlength="8" required /></label>
         <button class="btn btn-outline" type="submit">${t("حفظ")}</button>
       </form>
+      <div class="row-item" style="margin-top:10px">
+        <span class="t2">${t("كل الجلسات على كل الأجهزة هتتقفل، وهتحتاج تسجّل دخول تاني.")}</span>
+        <button class="btn btn-ghost btn-sm" id="logoutAll">${t("تسجيل الخروج من كل الأجهزة")}</button>
+      </div>
     </div>
 
     <div class="card">
@@ -926,8 +933,22 @@ async function loadSettings() {
       e.preventDefault();
       try {
         await api('/api/change-password', { method: 'POST', body: Object.fromEntries(new FormData(e.target)) });
+        state.me.must_change_password = false;
         toast(t("تم تغيير كلمة المرور"));
         e.target.reset();
+        render();
+      } catch (err) { toast(err.message, 'error'); }
+    };
+  }
+
+  const logoutAll = $('#logoutAll');
+  if (logoutAll) {
+    logoutAll.onclick = async () => {
+      if (!window.confirm(t("كل الجلسات على كل الأجهزة هتتقفل، وهتحتاج تسجّل دخول تاني."))) return;
+      try {
+        await api('/api/logout-all', { method: 'POST' });
+        toast(t("تم تسجيل الخروج من كل الأجهزة"));
+        showLogin();
       } catch (err) { toast(err.message, 'error'); }
     };
   }
@@ -1108,8 +1129,10 @@ async function showApp(user) {
   $('#authView').classList.add('hidden');
   $('#appView').classList.remove('hidden');
   state.me = user;
-  state.tab = canAny(['admin.employees.manage', 'admin.records.view_all', 'admin.requests.review', 'admin.permissions.manage', 'admin.overtime.approve'])
-    ? 'admin' : 'today';
+  state.tab = user.must_change_password
+    ? 'settings'
+    : (canAny(['admin.employees.manage', 'admin.records.view_all', 'admin.requests.review', 'admin.permissions.manage', 'admin.overtime.approve'])
+      ? 'admin' : 'today');
   await render();
   refreshBadge();
   clearInterval(state.badgeTimer);

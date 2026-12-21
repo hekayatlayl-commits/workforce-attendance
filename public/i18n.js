@@ -222,7 +222,11 @@ const EN = {
  "حفظ إعدادات الأدمن": "Save admin settings",
  "تم الحفظ": "Saved",
  "تغيير اللغة بيغير اتجاه الصفحة كلها فورًا.": "Changing the language flips the whole page direction instantly.",
- "كل الإشعارات بتوصل جوه التطبيق بس — مفيش رسائل SMS ولا بوش خارجي.": "All notifications are in-app only — no SMS and no external push."
+ "كل الإشعارات بتوصل جوه التطبيق بس — مفيش رسائل SMS ولا بوش خارجي.": "All notifications are in-app only — no SMS and no external push.",
+ "لازم تغيّر كلمة المرور قبل ما تبدأ.": "You must change your password before you start.",
+ "تسجيل الخروج من كل الأجهزة": "Sign out everywhere",
+ "تم تسجيل الخروج من كل الأجهزة": "Signed out on every device",
+ "كل الجلسات على كل الأجهزة هتتقفل، وهتحتاج تسجّل دخول تاني.": "All sessions on every device will be closed and you will need to sign in again."
 };
 
 const LANG_KEY = 'wa_lang';

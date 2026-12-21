@@ -9,28 +9,44 @@ const now = () => new Date().toISOString();
 
 async function seed({ reset = false } = {}) {
   if (reset) {
-    await db.exec('DELETE FROM user_permissions; DELETE FROM notifications; DELETE FROM correction_requests; DELETE FROM leave_requests; DELETE FROM attendance; DELETE FROM sessions; DELETE FROM users;');
+    await db.exec('DELETE FROM user_permissions; DELETE FROM notifications; DELETE FROM correction_requests; DELETE FROM leave_requests; DELETE FROM location_pings; DELETE FROM attendance; DELETE FROM sessions; DELETE FROM users;');
   }
   const countRow = await db.prepare('SELECT COUNT(*) AS c FROM users').get();
   if (Number(countRow.c) > 0) return { seeded: false };
 
-  const insertUser = db.prepare(`INSERT INTO users (name, username, password_hash, role, employee_code, job_title, department, email, phone, active, created_at)
-    VALUES (@name, @username, @password_hash, @role, @employee_code, @job_title, @department, @email, @phone, 1, @created_at)`);
+  // مفيش كلمة سر افتراضية مدمجة: الأدمن الأول بيتعمل بس لو المتغير ده متحدد.
+  const adminPassword = process.env.ADMIN_INITIAL_PASSWORD;
+  if (!adminPassword || String(adminPassword).length < 8) {
+    console.log('مفيش ADMIN_INITIAL_PASSWORD (أو أقصر من ٨ حروف) — مفيش أي حساب اتعمل.');
+    return { seeded: false, reason: 'no-admin-password' };
+  }
+
+  const insertUser = db.prepare(`INSERT INTO users (name, username, password_hash, role, employee_code, job_title, department, email, phone, active, must_change_password, created_at)
+    VALUES (@name, @username, @password_hash, @role, @employee_code, @job_title, @department, @email, @phone, 1, @must_change_password, @created_at)`);
 
   const admin = await insertUser.run({
-    name: 'أحمد ياسر', username: 'admin', password_hash: hashPassword('Admin@1234'), role: 'admin',
-    employee_code: 'ADM-001', job_title: 'مدير النظام', department: 'الإدارة', email: 'admin@example.com', phone: '01000000000', created_at: now(),
+    name: 'Admin', username: 'admin', password_hash: hashPassword(String(adminPassword)), role: 'admin',
+    employee_code: 'ADM-001', job_title: null, department: null, email: null, phone: null,
+    must_change_password: 1, created_at: now(),
   });
+  await perms.grantDefaults(admin.lastInsertRowid, 'admin');
+
+  // بيانات عرض للنسخة التجريبية بس، ومش بتتعمل غير لو SEED_DEMO_DATA=true
+  if (String(process.env.SEED_DEMO_DATA).toLowerCase() !== 'true') {
+    return { seeded: true, users: 1, demo: false };
+  }
+
   const emp1 = await insertUser.run({
     name: 'محمد سيد', username: 'mohamed', password_hash: hashPassword('Emp@1234'), role: 'employee',
-    employee_code: 'EMP-1024', job_title: 'مطوّر واجهات', department: 'التطوير', email: 'mohamed@example.com', phone: '01100000001', created_at: now(),
+    employee_code: 'EMP-1024', job_title: 'مطوّر واجهات', department: 'التطوير', email: 'mohamed@example.com', phone: '01100000001',
+    must_change_password: 0, created_at: now(),
   });
   const emp2 = await insertUser.run({
     name: 'سارة أحمد', username: 'sara', password_hash: hashPassword('Emp@1234'), role: 'employee',
-    employee_code: 'EMP-1025', job_title: 'محاسبة', department: 'الشؤون المالية', email: 'sara@example.com', phone: '01100000002', created_at: now(),
+    employee_code: 'EMP-1025', job_title: 'محاسبة', department: 'الشؤون المالية', email: 'sara@example.com', phone: '01100000002',
+    must_change_password: 0, created_at: now(),
   });
 
-  await perms.grantDefaults(admin.lastInsertRowid, 'admin');
   await perms.grantDefaults(emp1.lastInsertRowid, 'employee');
   await perms.grantDefaults(emp2.lastInsertRowid, 'employee');
 
@@ -50,7 +66,7 @@ async function seed({ reset = false } = {}) {
       if (day >= today) break;
       if (!t.isWorkDay(day)) continue;
       i += 1;
-      if ((i + emp.seed) % 6 === 0) continue;            // يوم غياب
+      if ((i + emp.seed) % 6 === 0) continue;
       const lateMin = emp.late.includes(i) ? emp.late[i % emp.late.length] : (i % 5 === 0 ? 6 : 0);
       const inHM = lateMin ? `09:${String(lateMin).padStart(2, '0')}` : `08:${String(45 + (i % 12)).padStart(2, '0')}`;
       const outMin = 0 + ((i + emp.seed) % 4) * 18;
@@ -63,7 +79,6 @@ async function seed({ reset = false } = {}) {
     }
   }
 
-  // طلب إجازة معتمد سابق + طلبين معلّقين + طلب تصحيح معلّق
   const insertLeave = db.prepare(`INSERT INTO leave_requests (user_id, type, start_date, end_date, reason, status, created_at, reviewed_by, reviewed_at, admin_note)
     VALUES (?,?,?,?,?,?,?,?,?,?)`);
   const d10 = `${thisMonth}-10`;
@@ -80,7 +95,7 @@ async function seed({ reset = false } = {}) {
     emp1.lastInsertRowid, 'تمت الموافقة على طلب إجازتك', 'الإجازة من 10 إلى 11 من الشهر الحالي معتمدة.', now(),
   );
 
-  return { seeded: true, users: 3 };
+  return { seeded: true, users: 3, demo: true };
 }
 
 if (require.main === module) {

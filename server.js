@@ -19,12 +19,23 @@ async function bootstrap() {
   await perms.ensureCatalog();
   await seed();
   await backfillPermissions();
+  await flagDefaultPasswords();
   setInterval(() => {
     checkOfflineShifts().catch((e) => console.error('offline check:', e.message));
   }, OFFLINE_CHECK_MS);
 }
 
 // أي مفتاح صلاحية جديد يتضاف للكتالوج بيتوزع على الحسابات اللي معاها الصلاحية الأم
+async function flagDefaultPasswords() {
+  // أي حساب لسه على كلمة السر الافتراضية القديمة لازم يغيّرها أول ما يدخل
+  const rows = await db.prepare('SELECT id, password_hash FROM users WHERE must_change_password = 0').all();
+  for (const row of rows) {
+    if (verifyPassword('Admin@1234', row.password_hash) || verifyPassword('Emp@1234', row.password_hash)) {
+      await db.prepare('UPDATE users SET must_change_password = 1 WHERE id = ?').run(row.id);
+    }
+  }
+}
+
 async function backfillPermissions() {
   const pairs = [['attendance.location_track', 'attendance.check_in'], ['admin.location.manage', 'admin.records.view_all']];
   for (const [newKey, parentKey] of pairs) {
@@ -67,6 +78,7 @@ async function publicUser(u) {
     employee_code: u.employee_code, job_title: u.job_title,
     department: u.department, email: u.email, phone: u.phone, active: !!u.active,
     lang: u.lang || 'ar',
+    must_change_password: !!u.must_change_password,
     prefs: {
       notify_requests: u.notify_requests === undefined ? true : !!u.notify_requests,
       notify_geofence: u.notify_geofence === undefined ? true : !!u.notify_geofence,
@@ -255,9 +267,9 @@ app.post('/api/change-password', requireAuth, async (req, res) => {
   const next = String(req.body?.new_password || '');
   if (!verifyPassword(current, req.user.password_hash)) return res.status(400).json({ error: 'كلمة المرور الحالية غلط.' });
   if (next.length < 8) return res.status(400).json({ error: 'كلمة المرور الجديدة لازم ٨ حروف على الأقل.' });
-  await db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(next), req.user.id);
+  await db.prepare('UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ?').run(hashPassword(next), req.user.id);
   await db.prepare('DELETE FROM sessions WHERE user_id = ? AND token <> ?').run(req.user.id, parseCookies(req)[COOKIE] || '');
-  res.json({ ok: true });
+  res.json({ ok: true, must_change_password: false });
 });
 
 // ---------- attendance (employee) ----------
@@ -396,6 +408,11 @@ app.get('/api/notifications', requireAuth, async (req, res) => {
   });
 });
 
+app.post('/api/logout-all', requireAuth, async (req, res) => {
+  await db.prepare('DELETE FROM sessions WHERE user_id = ?').run(req.user.id);
+  res.json({ ok: true });
+});
+
 app.post('/api/notifications/read', requireAuth, async (req, res) => {
   await db.prepare('UPDATE notifications SET read_at = ? WHERE user_id = ? AND read_at IS NULL').run(nowIso(), req.user.id);
   res.json({ ok: true });
@@ -478,7 +495,7 @@ app.patch('/api/admin/employees/:id', perms.requirePerm('admin.employees.manage'
 
   if (req.body?.password) {
     if (String(req.body.password).length < 8) return res.status(400).json({ error: 'كلمة المرور لازم ٨ حروف على الأقل.' });
-    await db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(req.body.password), id);
+    await db.prepare('UPDATE users SET password_hash = ?, must_change_password = 1 WHERE id = ?').run(hashPassword(req.body.password), id);
     await db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
   }
 
