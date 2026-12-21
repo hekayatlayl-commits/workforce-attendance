@@ -215,7 +215,10 @@ async function punch(kind, btn) {
   try {
     const geo = await getPosition();
     btn.textContent = t("بنحفظ…");
-    const res = await api(`/api/${kind === 'in' ? 'check-in' : 'check-out'}`, { method: 'POST', body: geo });
+    const res = await api(`/api/${kind === 'in' ? 'check-in' : 'check-out'}`, {
+      method: 'POST',
+      body: { ...geo, device_id: deviceId(), platform: navigator.platform || '' },
+    });
     saved = true;
     toast(kind === 'in' ? t("تم تسجيل حضورك") : t("تم تسجيل انصرافك"));
     if (kind === 'in') startTracking(); else stopTracking();
@@ -401,6 +404,21 @@ function loadProfile() {
 }
 
 /* ---------------- المظهر (فاتح / غامق / تلقائي) ---------------- */
+const DEVICE_KEY = 'wa_device_id';
+
+function deviceId() {
+  try {
+    let v = localStorage.getItem(DEVICE_KEY);
+    if (!v) {
+      v = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : `d-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      localStorage.setItem(DEVICE_KEY, v);
+    }
+    return v;
+  } catch (e) {
+    return 'no-storage';
+  }
+}
+
 const THEME_KEY = 'wa_theme';
 
 function savedTheme() {
@@ -484,6 +502,7 @@ async function loadAdmin() {
 
 async function adminEmployees(body) {
   const data = await api('/api/admin/employees');
+  const devData = can('admin.devices.manage') ? await api('/api/admin/devices').catch(() => ({ devices: [] })) : { devices: [] };
   if (!body.isConnected) return;
   const employees = data.rows.filter((u) => u.role !== 'admin');
   const admins = data.rows.filter((u) => u.role === 'admin');
@@ -534,6 +553,7 @@ async function adminEmployees(body) {
             <button class="btn btn-ghost btn-sm" data-reset="${u.id}">${t("كلمة المرور")}</button>
             <button class="btn btn-ghost btn-sm" data-del="${u.id}">${t("حذف")}</button>
           </div>
+          ${deviceBlock(u, devData.devices)}
         </div>`).join('') || t("<div class=\"empty\">مفيش موظفين.</div>")}
     </div>
     <div class="section-label">${t("حسابات إدارية (")}${admins.length})</div>
@@ -576,6 +596,16 @@ async function adminEmployees(body) {
         await api(`/api/admin/employees/${b.dataset.reset}`, { method: 'PATCH', body: { password: pw } });
         toast(t("تم تغيير كلمة المرور"));
       } catch (err) { toast(err.message, 'error'); }
+    };
+  });
+  body.querySelectorAll('[data-dev]').forEach((b) => {
+    b.onclick = async () => {
+      b.disabled = true;
+      try {
+        await api(`/api/admin/devices/${b.dataset.dev}/${b.dataset.act}`, { method: 'POST' });
+        toast(t("تم الحفظ"));
+        adminEmployees(body);
+      } catch (err) { toast(err.message, 'error'); b.disabled = false; }
     };
   });
   body.querySelectorAll('[data-del]').forEach((b) => {
@@ -1240,6 +1270,44 @@ async function adminReport(body) {
 }
 
 
+
+
+/* ---------------- أجهزة الحساب ---------------- */
+function shortWhen(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  return new Intl.DateTimeFormat(locale(), { day: '2-digit', month: '2-digit', year: '2-digit', timeZone: TZ }).format(d);
+}
+
+function deviceBlock(user, all) {
+  if (!can('admin.devices.manage')) return '';
+  const list = all.filter((d) => d.user_id === user.id);
+  if (!list.length) return `<div class="device-box"><span class="inline-note">${t("مفيش أجهزة مسجّلة لسه.")}</span></div>`;
+  const many = list.length > 1;
+  const rows = list.map((d) => `
+    <div class="device-row">
+      <div class="grow">
+        <div class="device-name">${esc(d.label || 'جهاز')}
+          ${d.bound ? `<span class="pill"><span class="dot"></span>${t("مربوط")}</span>` : `<span class="pill grey"><span class="dot"></span>${d.status === 'rejected' ? t("مرفوض") : t("مستني موافقة")}</span>`}
+        </div>
+        <div class="device-meta">${t("أول استخدام")}: ${shortWhen(d.first_seen_at)} · ${t("آخر استخدام")}: ${shortWhen(d.last_seen_at)}</div>
+      </div>
+      <div class="btn-row">
+        ${!d.bound && d.status !== 'rejected' ? `<button class="btn btn-primary btn-sm" data-dev="${d.id}" data-act="approve">${t("موافقة")}</button>` : ''}
+        ${!d.bound && d.status !== 'rejected' ? `<button class="btn btn-ghost btn-sm" data-dev="${d.id}" data-act="reject">${t("رفض")}</button>` : ''}
+        ${d.bound ? `<button class="btn btn-ghost btn-sm" data-dev="${d.id}" data-act="unbind">${t("فك الربط")}</button>` : ''}
+      </div>
+    </div>`).join('');
+  return `
+    <div class="device-box">
+      <div class="device-head">
+        <b>${t("الأجهزة")} (${list.length})</b>
+        ${many ? `<span class="pill amber"><span class="dot"></span>${t("الحساب فاتح على أكتر من جهاز")}</span>` : ''}
+      </div>
+      ${rows}
+    </div>`;
+}
 
 /* ---------------- مراجعة اليوم ---------------- */
 const DAY_TYPE_LABEL = {

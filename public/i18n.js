@@ -3,6 +3,15 @@
    المفتاح في القاموس هو النص العربي، والقيمة هي الترجمة الإنجليزية. */
 /* قاموس الترجمة: المفتاح هو النص العربي، والقيمة هي الترجمة الإنجليزية */
 const EN = {
+ "مفيش أجهزة مسجّلة لسه.": "No devices registered yet.",
+ "مربوط": "Bound",
+ "مستني موافقة": "Waiting for approval",
+ "أول استخدام": "First seen",
+ "آخر استخدام": "Last seen",
+ "فك الربط": "Unbind",
+ "الأجهزة": "Devices",
+ "الحساب فاتح على أكتر من جهاز": "Account is open on more than one device",
+ "جهاز": "Device",
  "إجازة": "Leave",
  "تصحيح": "Correction",
  "غياب": "Absence",

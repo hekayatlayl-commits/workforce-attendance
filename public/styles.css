@@ -272,6 +272,17 @@ input, select, textarea { font-family: inherit; font-size: 15px; color: var(--te
 .perm-label { display: block; font-size: 13.5px; font-weight: 700; }
 .perm-desc { display: block; font-size: 11.5px; color: var(--muted); }
 
+/* ---------- devices ---------- */
+.device-box {
+  margin-top: 10px; border: 1px dashed var(--line-strong); border-radius: 12px;
+  padding: 10px 12px; background: var(--green-tint);
+}
+.device-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; font-size: 12.5px; }
+.device-row { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-top: 1px solid var(--line); }
+.device-row:first-of-type { border-top: none; }
+.device-name { font-size: 13px; font-weight: 700; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.device-meta { font-size: 11px; color: var(--muted); }
+
 /* ---------- requests ---------- */
 .req-card { border: 1px solid var(--line); border-radius: 16px; padding: 14px; margin-bottom: 10px; background: var(--card); }
 .req-card .head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 4px; }

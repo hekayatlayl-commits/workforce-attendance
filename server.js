@@ -65,6 +65,7 @@ async function backfillPermissions() {
     ['admin.settings.manage', 'admin.records.view_all'],
     ['admin.branches.manage', 'admin.location.manage'],
     ['admin.day.review', 'admin.records.view_all'],
+    ['admin.devices.manage', 'admin.employees.manage'],
   ];
   for (const [newKey, parentKey] of pairs) {
     await db.prepare(`INSERT INTO user_permissions (user_id, permission_key, granted_by, granted_at)
@@ -380,7 +381,83 @@ async function notifyPunch(user, kind, at, geo) {
   });
 }
 
+// ---------- ربط الجهاز ----------
+function deviceLabel(ua, platform) {
+  const s = `${ua || ''} ${platform || ''}`;
+  if (/iPhone/i.test(s)) return 'iPhone';
+  if (/iPad/i.test(s)) return 'iPad';
+  if (/Samsung|SM-[A-Z0-9]+/i.test(s)) {
+    const m = /SM-[A-Z0-9]+/i.exec(s);
+    return `Samsung ${m ? m[0].toUpperCase() : ''}`.trim();
+  }
+  if (/Pixel/i.test(s)) return 'Google Pixel';
+  if (/HUAWEI|Huawei/i.test(s)) return 'Huawei';
+  if (/OPPO|CPH[0-9]+/i.test(s)) return 'OPPO';
+  if (/Xiaomi|Redmi|MI [0-9]/i.test(s)) return 'Xiaomi';
+  if (/Android/i.test(s)) return 'Android';
+  if (/Windows/i.test(s)) return 'Windows PC';
+  if (/Macintosh|Mac OS X/i.test(s)) return 'Mac';
+  if (/Linux/i.test(s)) return 'Linux';
+  return 'جهاز غير معروف';
+}
+
+async function notifyManagers(titleAr, bodyAr, titleEn, bodyEn) {
+  const managers = await managerIds();
+  for (const m of managers) await notify(m, titleAr, bodyAr, titleEn, bodyEn);
+}
+
+/**
+ * بيتأكد إن الجهاز اللي بيسجّل هو الجهاز المربوط بالحساب.
+ * أول جهاز يسجّل لحساب بيتربط تلقائيًا، وأي جهاز تاني بيترفض
+ * وبيتبعت طلب موافقة للأدمن.
+ */
+async function checkDevice(req, user) {
+  const deviceId = String(req.body?.device_id || '').trim().slice(0, 80);
+  const ua = String(req.headers['user-agent'] || '').slice(0, 300);
+  if (!deviceId) {
+    return { ok: false, status: 400, error: 'محتاجين نتعرّف على الجهاز. افتح التطبيق تاني وجرّب.' };
+  }
+  const now = nowIso();
+  const label = deviceLabel(ua, req.body?.platform);
+  let dev = await db.prepare('SELECT * FROM devices WHERE user_id = ? AND device_id = ?').get(user.id, deviceId);
+  const bound = await db.prepare('SELECT * FROM devices WHERE user_id = ? AND bound = 1').get(user.id);
+
+  if (!dev) {
+    const first = !bound;
+    const info = await db.prepare(`INSERT INTO devices (user_id, device_id, label, user_agent, bound, status, first_seen_at, last_seen_at)
+      VALUES (?,?,?,?,?,?,?,?)`).run(user.id, deviceId, label, ua, first ? 1 : 0, first ? 'approved' : 'pending', now, now);
+    dev = await db.prepare('SELECT * FROM devices WHERE id = ?').get(Number(info.lastInsertRowid));
+    if (first) {
+      await audit.record({ user }, {
+        action: 'device.bound', targetType: 'user', targetId: user.id, targetName: user.name,
+        summaryAr: `أول جهاز اتربط بحسابه: ${label}`,
+        summaryEn: `First device bound to the account: ${label}`,
+      });
+      return { ok: true, device: dev };
+    }
+    await notifyManagers('طلب جهاز جديد', `${user.name} حاول يسجّل من جهاز جديد (${label}). محتاج موافقتك.`,
+      'New device request', `${user.name} tried to register from a new device (${label}). Needs your approval.`);
+    await audit.record({ user }, {
+      action: 'device.request', targetType: 'user', targetId: user.id, targetName: user.name,
+      summaryAr: `حاول يسجّل من جهاز جديد (${label}) — مستني موافقة الأدمن`,
+      summaryEn: `Tried to register from a new device (${label}) — waiting for admin approval`,
+    });
+    return { ok: false, status: 403, code: 'device_pending', error: 'الجهاز ده مش مربوط بحسابك. بعتنا طلب للأدمن، استنى الموافقة.' };
+  }
+
+  await db.prepare('UPDATE devices SET last_seen_at = ?, label = COALESCE(?, label), user_agent = ? WHERE id = ?').run(now, label, ua, dev.id);
+  if (dev.bound !== 1) {
+    if (dev.status === 'rejected') {
+      return { ok: false, status: 403, code: 'device_rejected', error: 'الجهاز ده مرفوض من الأدمن. كلّمه يفعّله أو استخدم جهازك المربوط.' };
+    }
+    return { ok: false, status: 403, code: 'device_pending', error: 'الجهاز ده لسه مستني موافقة الأدمن.' };
+  }
+  return { ok: true, device: dev };
+}
+
 app.post('/api/check-in', perms.requirePerm('attendance.check_in'), async (req, res) => {
+  const dev = await checkDevice(req, req.user);
+  if (!dev.ok) return res.status(dev.status).json({ error: dev.error, code: dev.code });
   const geo = geoFrom(req.body);
   if (!geo) return res.status(400).json({ error: 'لازم نعرف مكانك وقت التسجيل. فعّل اللوكيشن واسمح للمتصفح.' });
   const today = t.dayKey();
@@ -403,6 +480,8 @@ app.post('/api/check-in', perms.requirePerm('attendance.check_in'), async (req, 
 });
 
 app.post('/api/check-out', perms.requirePerm('attendance.check_out'), async (req, res) => {
+  const dev = await checkDevice(req, req.user);
+  if (!dev.ok) return res.status(dev.status).json({ error: dev.error, code: dev.code });
   const geo = geoFrom(req.body);
   if (!geo) return res.status(400).json({ error: 'لازم نعرف مكانك وقت التسجيل. فعّل اللوكيشن واسمح للمتصفح.' });
   const today = t.dayKey();
@@ -1325,6 +1404,58 @@ app.delete('/api/admin/work-areas/:userId', perms.requirePerm('admin.location.ma
     summaryAr: `شال نطاق العمل المخصص ${target ? `لـ «${target.name}»` : ''} ورجّعه للنطاق العام`,
     summaryEn: `Removed the custom work area${target ? ` for "${target.name}"` : ''} and fell back to the default`,
     details: { scope: 'user', cleared: true },
+  });
+  res.json({ ok: true });
+});
+
+// ---------- إدارة أجهزة الحسابات ----------
+app.get('/api/admin/devices', perms.requirePerm('admin.devices.manage'), async (req, res) => {
+  const rows = await db.prepare(`SELECT d.*, u.name AS user_name, u.username FROM devices d
+    JOIN users u ON u.id = d.user_id ORDER BY u.name, d.last_seen_at DESC`).all();
+  res.json({ devices: rows.map((d) => ({ ...d, bound: !!d.bound })) });
+});
+
+app.post('/api/admin/devices/:id/approve', perms.requirePerm('admin.devices.manage'), async (req, res) => {
+  const id = Number(req.params.id);
+  const dev = await db.prepare('SELECT d.*, u.name AS user_name FROM devices d JOIN users u ON u.id = d.user_id WHERE d.id = ?').get(id);
+  if (!dev) return res.status(404).json({ error: 'الجهاز مش موجود.' });
+  await db.prepare('UPDATE devices SET bound = 0 WHERE user_id = ? AND id <> ?').run(dev.user_id, id);
+  await db.prepare("UPDATE devices SET bound = 1, status = 'approved' WHERE id = ?").run(id);
+  await notify(dev.user_id, 'تم تفعيل جهازك', 'تقدر تسجّل حضورك من الجهاز ده من دلوقتي.',
+    'Your device was approved', 'You can register attendance from this device now.');
+  await audit.record(req, {
+    action: 'device.approve', targetType: 'user', targetId: dev.user_id, targetName: dev.user_name,
+    summaryAr: `وافق على جهاز جديد لـ «${dev.user_name}»: ${dev.label || 'جهاز'} وربطه بحسابه`,
+    summaryEn: `Approved a new device for "${dev.user_name}": ${dev.label || 'device'} and bound it`,
+    details: { device_id: dev.device_id, label: dev.label },
+  });
+  res.json({ ok: true });
+});
+
+app.post('/api/admin/devices/:id/reject', perms.requirePerm('admin.devices.manage'), async (req, res) => {
+  const id = Number(req.params.id);
+  const dev = await db.prepare('SELECT d.*, u.name AS user_name FROM devices d JOIN users u ON u.id = d.user_id WHERE d.id = ?').get(id);
+  if (!dev) return res.status(404).json({ error: 'الجهاز مش موجود.' });
+  await db.prepare("UPDATE devices SET status = 'rejected', bound = 0 WHERE id = ?").run(id);
+  await audit.record(req, {
+    action: 'device.reject', targetType: 'user', targetId: dev.user_id, targetName: dev.user_name,
+    summaryAr: `رفض جهاز لـ «${dev.user_name}»: ${dev.label || 'جهاز'}`,
+    summaryEn: `Rejected a device for "${dev.user_name}": ${dev.label || 'device'}`,
+    details: { device_id: dev.device_id, label: dev.label },
+  });
+  res.json({ ok: true });
+});
+
+app.post('/api/admin/devices/:id/unbind', perms.requirePerm('admin.devices.manage'), async (req, res) => {
+  const id = Number(req.params.id);
+  const dev = await db.prepare('SELECT d.*, u.name AS user_name FROM devices d JOIN users u ON u.id = d.user_id WHERE d.id = ?').get(id);
+  if (!dev) return res.status(404).json({ error: 'الجهاز مش موجود.' });
+  await db.prepare("UPDATE devices SET bound = 0, status = 'pending' WHERE id = ?").run(id);
+  await audit.record(req, {
+    action: 'device.unbind', targetType: 'user', targetId: dev.user_id, targetName: dev.user_name,
+    summaryAr: `فك ربط جهاز «${dev.user_name}»: ${dev.label || 'جهاز'} — أول جهاز يسجّل بعد كده بيتربط`,
+    summaryEn: `Unbound a device for "${dev.user_name}": ${dev.label || 'device'} — the next device to register binds`,
+    details: { device_id: dev.device_id, label: dev.label },
   });
   res.json({ ok: true });
 });

@@ -117,6 +117,19 @@ CREATE INDEX IF NOT EXISTS idx_correction_user ON correction_requests (user_id, 
 CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications (user_id, read_at);
 CREATE INDEX IF NOT EXISTS idx_user_permissions_user ON user_permissions (user_id);
 
+CREATE TABLE IF NOT EXISTS devices (
+  id            SERIAL PRIMARY KEY,
+  user_id       INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  device_id     TEXT    NOT NULL,
+  label         TEXT,
+  user_agent    TEXT,
+  bound         INTEGER NOT NULL DEFAULT 0,
+  status        TEXT    NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','approved','rejected')),
+  first_seen_at TEXT    NOT NULL,
+  last_seen_at  TEXT    NOT NULL,
+  UNIQUE (user_id, device_id)
+);
+
 CREATE TABLE IF NOT EXISTS day_decisions (
   id               SERIAL PRIMARY KEY,
   work_date        TEXT NOT NULL,
@@ -184,7 +197,7 @@ ALTER TABLE permissions ADD COLUMN IF NOT EXISTS label_en TEXT;
 ALTER TABLE permissions ADD COLUMN IF NOT EXISTS description_en TEXT;
 `;
 
-const ID_TABLES = ['users', 'attendance', 'leave_requests', 'correction_requests', 'notifications'];
+const ID_TABLES = ['users', 'attendance', 'leave_requests', 'correction_requests', 'notifications', 'devices'];
 
 /** تحويل علامات الاستفهام ? لصيغة Postgres ($1, $2 ...) */
 function positional(sql) {
