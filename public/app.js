@@ -440,6 +440,7 @@ function adminTabList() {
   if (can('admin.requests.review')) tabs.push(['requests', t("الطلبات")]);
   if (canAny(['admin.records.view_all', 'admin.overtime.approve'])) tabs.push(['records', t("السجلات")]);
   if (canAny(['admin.records.view_all', 'admin.location.manage'])) tabs.push(['location', t("الموقع")]);
+  if (can('admin.day.review')) tabs.push(['day', t("اليوم")]);
   if (can('admin.reports.view')) tabs.push(['reports', t("التقارير")]);
   if (can('admin.audit.view')) tabs.push(['audit', t("سجل التدقيق")]);
   if (can('admin.settings.manage')) tabs.push(['cfg', t("الإعدادات")]);
@@ -472,6 +473,7 @@ async function loadAdmin() {
   const body = $('#adminBody');
   if (state.adminTab === 'employees') return adminEmployees(body);
   if (state.adminTab === 'requests') return adminRequests(body);
+  if (state.adminTab === 'day') return adminDay(body);
   if (state.adminTab === 'reports') return adminReport(body);
   if (state.adminTab === 'audit') return adminAudit(body);
   if (state.adminTab === 'cfg') return adminConfig(body);
@@ -1237,6 +1239,81 @@ async function adminReport(body) {
   $('#repPdf').onclick = () => window.print();
 }
 
+
+
+/* ---------------- مراجعة اليوم ---------------- */
+const DAY_TYPE_LABEL = {
+  attendance: ['حضور', 'ok'],
+  leave: ['إجازة', 'blue'],
+  correction: ['تصحيح', 'amber'],
+  absence: ['غياب', 'red'],
+};
+
+async function adminDay(body) {
+  if (!state.dayDate) state.dayDate = dayKeyToday();
+  const data = await api(`/api/admin/day?date=${state.dayDate}`).catch((err) => ({ error: err.message }));
+  if (!data.error && !body.isConnected) return;
+  if (data.error) { body.innerHTML = `<div class="empty">${esc(data.error)}</div>`; return; }
+
+  const items = data.items.map((it) => {
+    const meta = DAY_TYPE_LABEL[it.type] || [it.type, 'grey'];
+    const decided = it.decision && !it.changed;
+    const badge = it.changed ? `<span class="pill amber"><span class="dot"></span>${t("اتغيّر بعد المراجعة")}</span>`
+      : it.decision === 'approved' ? `<span class="pill"><span class="dot"></span>${t("معتمد")}</span>`
+        : it.decision === 'rejected' ? `<span class="pill red"><span class="dot"></span>${t("مرفوض")}</span>`
+          : `<span class="pill grey"><span class="dot"></span>${t("مستني مراجعة")}</span>`;
+    return `
+      <div class="req-card">
+        <div class="head">
+          <span class="who">${esc(it.user_name)}</span>
+          <span class="pill ${meta[1]}"><span class="dot"></span>${t(meta[0])}</span>
+        </div>
+        <div class="meta">${esc(I18N.getLang() === 'en' ? it.detail_en : it.detail_ar)}</div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px">
+          ${badge}
+          <div class="actions">
+            <button class="btn btn-ghost btn-sm" data-day="${esc(it.key)}" data-status="rejected" ${decided && it.decision === 'rejected' ? 'disabled' : ''}>${t("رفض")}</button>
+            <button class="btn btn-primary btn-sm" data-day="${esc(it.key)}" data-status="approved" ${decided && it.decision === 'approved' ? 'disabled' : ''}>${t("اعتماد")}</button>
+          </div>
+        </div>
+      </div>`;
+  }).join('');
+
+  body.innerHTML = `
+    <div class="report-controls">
+      <label class="field"><span>${t("اليوم")}</span><input type="date" id="dayDate" value="${data.date}" /></label>
+    </div>
+    <div class="report-summary" style="margin-top:12px">
+      <div><b>${data.counts.total}</b><span>${t("كل البنود")}</span></div>
+      <div><b>${data.counts.pending}</b><span>${t("مستني مراجعة")}</span></div>
+      <div><b>${data.counts.approved}</b><span>${t("معتمد")}</span></div>
+      <div><b>${data.counts.rejected}</b><span>${t("مرفوض")}</span></div>
+    </div>
+    <button class="btn btn-primary" id="dayApproveAll" style="margin-bottom:12px">${t("اعتماد الكل")}</button>
+    <div>${items || `<div class="empty">${t("مفيش حركة في اليوم ده.")}</div>`}</div>`;
+
+  $('#dayDate').onchange = (e) => { state.dayDate = e.target.value; render(); };
+  const allBtn = $('#dayApproveAll');
+  if (allBtn) {
+    allBtn.onclick = async () => {
+      allBtn.disabled = true;
+      try {
+        await api('/api/admin/day/approve-all', { method: 'POST', body: { date: state.dayDate } });
+        toast(t("تم اعتماد اليوم"));
+        render();
+      } catch (err) { toast(err.message, 'error'); allBtn.disabled = false; }
+    };
+  }
+  body.querySelectorAll('[data-day]').forEach((b) => {
+    b.onclick = async () => {
+      b.disabled = true;
+      try {
+        await api('/api/admin/day/decide', { method: 'POST', body: { date: state.dayDate, key: b.dataset.day, status: b.dataset.status } });
+        render();
+      } catch (err) { toast(err.message, 'error'); b.disabled = false; }
+    };
+  });
+}
 
 /* ---------------- سجل التدقيق ---------------- */
 const AUDIT_GROUP_LABELS = {

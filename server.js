@@ -64,6 +64,7 @@ async function backfillPermissions() {
     ['admin.audit.view', 'admin.permissions.manage'],
     ['admin.settings.manage', 'admin.records.view_all'],
     ['admin.branches.manage', 'admin.location.manage'],
+    ['admin.day.review', 'admin.records.view_all'],
   ];
   for (const [newKey, parentKey] of pairs) {
     await db.prepare(`INSERT INTO user_permissions (user_id, permission_key, granted_by, granted_at)
@@ -1300,6 +1301,144 @@ app.delete('/api/admin/work-areas/:userId', perms.requirePerm('admin.location.ma
     details: { scope: 'user', cleared: true },
   });
   res.json({ ok: true });
+});
+
+// ---------- مراجعة اليوم ----------
+function dayItemAttendance(row) {
+  const late = row.check_in_at ? t.lateMinutes(row.check_in_at, WORK_START) : 0;
+  const view = recordView(row);
+  return {
+    key: `att:${row.id}`,
+    type: 'attendance',
+    user_id: row.user_id,
+    user_name: row.name,
+    time: view ? view.check_in : null,
+    check_in: view ? view.check_in : null,
+    check_out: view ? view.check_out : null,
+    late_minutes: late,
+    status_label: !row.check_in_at ? 'absent' : (row.check_out_at ? 'present' : 'open'),
+    snapshot: `${row.check_in_at || ''}|${row.check_out_at || ''}|${row.overtime_approved || 0}`,
+    detail_ar: `${view && view.check_in ? `حضور ${view.check_in}` : 'بدون حضور'}${view && view.check_out ? ` · انصراف ${view.check_out}` : ''}${late ? ` · متأخر ${late} دقيقة` : ''}`,
+    detail_en: `${view && view.check_in ? `in ${view.check_in}` : 'no check-in'}${view && view.check_out ? ` · out ${view.check_out}` : ''}${late ? ` · ${late} min late` : ''}`,
+  };
+}
+
+async function buildDay(date) {
+  const today = t.dayKey();
+  const rows = await db.prepare(`SELECT a.*, u.name FROM attendance a JOIN users u ON u.id = a.user_id
+    WHERE a.work_date = ? ORDER BY a.check_in_at NULLS LAST`).all(date);
+  const items = rows.map(dayItemAttendance);
+
+  const leaves = await db.prepare(`SELECT l.*, u.name FROM leave_requests l JOIN users u ON u.id = l.user_id
+    WHERE l.created_at LIKE ? ORDER BY l.id`).all(`${date}%`);
+  for (const l of leaves) {
+    items.push({
+      key: `leave:${l.id}`, type: 'leave', user_id: l.user_id, user_name: l.name,
+      status_label: l.status === 'approved' ? 'present' : l.status === 'rejected' ? 'absent' : 'pending',
+      snapshot: `${l.start_date}|${l.end_date}|${l.status}`,
+      detail_ar: `طلب إجازة ${leaveType('ar', l.type)} من ${l.start_date} إلى ${l.end_date}`,
+      detail_en: `Leave request (${leaveType('en', l.type)}) ${l.start_date} to ${l.end_date}`,
+      raw_status: l.status,
+    });
+  }
+
+  const corrections = await db.prepare(`SELECT c.*, u.name FROM correction_requests c JOIN users u ON u.id = c.user_id
+    WHERE c.created_at LIKE ? ORDER BY c.id`).all(`${date}%`);
+  for (const c of corrections) {
+    items.push({
+      key: `corr:${c.id}`, type: 'correction', user_id: c.user_id, user_name: c.name,
+      status_label: c.status === 'approved' ? 'present' : c.status === 'rejected' ? 'absent' : 'pending',
+      snapshot: `${c.work_date}|${c.check_in_time || ''}|${c.check_out_time || ''}|${c.status}`,
+      detail_ar: `طلب تصحيح ${c.work_date}: ${c.check_in_time || '—'} / ${c.check_out_time || '—'} — ${c.reason || ''}`,
+      detail_en: `Correction request ${c.work_date}: ${c.check_in_time || '—'} / ${c.check_out_time || '—'} — ${c.reason || ''}`,
+      raw_status: c.status,
+    });
+  }
+
+  // الغياب: موظف شغال، يوم عمل، ومفيش سجل ولا إجازة معتمدة (وبعد وقت التنبيه لو النهاردة)
+  if (t.isWorkDay(date)) {
+    const cfg = await alertSettings();
+    const presentIds = new Set(rows.map((r) => r.user_id));
+    const staff = await db.prepare("SELECT id, name FROM users WHERE active = 1 AND role <> 'admin'").all();
+    const dayDone = date < today || (date === today && t.timeHM() >= cfg.no_checkin_time);
+    if (dayDone) {
+      for (const u of staff) {
+        if (presentIds.has(u.id)) continue;
+        const onLeave = await db.prepare(`SELECT 1 AS ok FROM leave_requests WHERE user_id = ? AND status = 'approved'
+          AND start_date <= ? AND end_date >= ?`).get(u.id, date, date);
+        if (onLeave) continue;
+        items.push({
+          key: `absent:${u.id}`, type: 'absence', user_id: u.id, user_name: u.name,
+          status_label: 'absent', snapshot: date,
+          detail_ar: 'مفيش حضور مسجّل اليوم ده', detail_en: 'No check-in recorded',
+        });
+      }
+    }
+  }
+
+  const decisions = await db.prepare('SELECT * FROM day_decisions WHERE work_date = ?').all(date);
+  const byKey = new Map(decisions.map((d) => [d.item_key, d]));
+  for (const item of items) {
+    const d = byKey.get(item.key);
+    if (!d) { item.decision = null; item.changed = false; continue; }
+    item.decision = d.status;
+    item.reviewed_by = d.reviewed_by_name;
+    item.reviewed_at = d.reviewed_at;
+    item.changed = d.snapshot !== item.snapshot; // اتغير بعد المراجعة
+  }
+  items.sort((a, b) => String(a.user_name).localeCompare(String(b.user_name), 'ar'));
+  const pending = items.filter((i) => !i.decision || i.changed).length;
+  return { date, items, counts: { total: items.length, pending, approved: items.filter((i) => i.decision === 'approved' && !i.changed).length, rejected: items.filter((i) => i.decision === 'rejected' && !i.changed).length } };
+}
+
+app.get('/api/admin/day', perms.requirePerm('admin.day.review'), async (req, res) => {
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.date || '')) ? String(req.query.date) : t.dayKey();
+  res.json(await buildDay(date));
+});
+
+app.post('/api/admin/day/decide', perms.requirePerm('admin.day.review'), async (req, res) => {
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(String(req.body?.date || '')) ? String(req.body.date) : t.dayKey();
+  const key = String(req.body?.key || '');
+  const status = String(req.body?.status || '');
+  if (!key) return res.status(400).json({ error: 'اختار البند.' });
+  if (!['approved', 'rejected'].includes(status)) return res.status(400).json({ error: 'الإجراء غير معروف.' });
+  const day = await buildDay(date);
+  const item = day.items.find((i) => i.key === key);
+  if (!item) return res.status(404).json({ error: 'البند مش موجود.' });
+  await db.prepare(`INSERT INTO day_decisions (work_date, item_key, status, snapshot, reviewed_by, reviewed_by_name, reviewed_at)
+    VALUES (?,?,?,?,?,?,?)
+    ON CONFLICT (work_date, item_key) DO UPDATE SET status = excluded.status, snapshot = excluded.snapshot,
+      reviewed_by = excluded.reviewed_by, reviewed_by_name = excluded.reviewed_by_name, reviewed_at = excluded.reviewed_at`)
+    .run(date, key, status, item.snapshot, req.user.id, req.user.name, nowIso());
+  await audit.record(req, {
+    action: 'day.decide', targetType: 'user', targetId: item.user_id, targetName: item.user_name,
+    summaryAr: `${status === 'approved' ? 'اعتمد' : 'رفض'} بند «${item.detail_ar}» ليوم ${date}`,
+    summaryEn: `${status === 'approved' ? 'Approved' : 'Rejected'} “${item.detail_en}” for ${date}`,
+    details: { date, key, type: item.type, status },
+  });
+  res.json(await buildDay(date));
+});
+
+app.post('/api/admin/day/approve-all', perms.requirePerm('admin.day.review'), async (req, res) => {
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(String(req.body?.date || '')) ? String(req.body.date) : t.dayKey();
+  const day = await buildDay(date);
+  let n = 0;
+  for (const item of day.items) {
+    if (item.decision === 'approved' && !item.changed) continue;
+    await db.prepare(`INSERT INTO day_decisions (work_date, item_key, status, snapshot, reviewed_by, reviewed_by_name, reviewed_at)
+      VALUES (?,?,?,?,?,?,?)
+      ON CONFLICT (work_date, item_key) DO UPDATE SET status = excluded.status, snapshot = excluded.snapshot,
+        reviewed_by = excluded.reviewed_by, reviewed_by_name = excluded.reviewed_by_name, reviewed_at = excluded.reviewed_at`)
+      .run(date, item.key, 'approved', item.snapshot, req.user.id, req.user.name, nowIso());
+    n += 1;
+  }
+  await audit.record(req, {
+    action: 'day.approve_all', targetType: 'settings', targetName: null,
+    summaryAr: `اعتمد يوم ${date} بالكامل (${n} بند)`,
+    summaryEn: `Approved the whole day ${date} (${n} items)`,
+    details: { date, count: n },
+  });
+  res.json(await buildDay(date));
 });
 
 // ---------- سجل التدقيق (Audit log) ----------

@@ -3,6 +3,15 @@
    المفتاح في القاموس هو النص العربي، والقيمة هي الترجمة الإنجليزية. */
 /* قاموس الترجمة: المفتاح هو النص العربي، والقيمة هي الترجمة الإنجليزية */
 const EN = {
+ "إجازة": "Leave",
+ "تصحيح": "Correction",
+ "غياب": "Absence",
+ "مستني مراجعة": "Needs review",
+ "اتغيّر بعد المراجعة": "Changed after review",
+ "اعتماد الكل": "Approve all",
+ "تم اعتماد اليوم": "Day approved",
+ "كل البنود": "All items",
+ "مفيش حركة في اليوم ده.": "No activity on this day.",
  "المتصفح ما ردّش على طلب اللوكيشن. افتح اللوكيشن وجرّب تاني.": "The browser did not answer the location request. Turn location on and try again.",
  "لسه على الباسورد المؤقت — غيّره دلوقتي.": "You are still on the temporary password — change it now.",
  "تغيير الباسورد": "Change password",
