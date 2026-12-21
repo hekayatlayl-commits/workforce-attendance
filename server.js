@@ -15,6 +15,8 @@ const WORK_START = process.env.WORK_START || '09:00';
 const STANDARD_MIN = Number(process.env.STANDARD_HOURS || 8) * 60;
 const SESSION_DAYS = 30;
 const COOKIE = 'wa_session';
+// معرّف النسخة المنشورة: بيتغير مع كل نشر، والواجهة بتقارن بيه عشان تحدّث نفسها.
+const BUILD_ID = process.env.RENDER_GIT_COMMIT || process.env.BUILD_ID || 'dev';
 // كلمة المرور الافتراضية لأي حساب جديد — لازم تتغيّر أول دخول.
 const DEFAULT_NEW_PASSWORD = '123456789';
 
@@ -296,6 +298,17 @@ app.post('/api/logout', async (req, res) => {
   if (token) await db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
   res.clearCookie(COOKIE, { path: '/' });
   res.json({ ok: true });
+});
+
+app.get('/api/version', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json({ build: BUILD_ID });
+});
+
+// فحص الجلسة: بيرجع 200 دايماً (حتى لو مفيش جلسة) عشان المتصفح ما يسجّلش خطأ 401 في الكونسول
+app.get('/api/session', async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  res.json({ user: req.user ? await publicUser(req.user) : null });
 });
 
 app.get('/api/me', requireAuth, async (req, res) => {

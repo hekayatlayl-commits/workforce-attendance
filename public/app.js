@@ -1496,18 +1496,58 @@ function applyStaticI18n() {
   });
 }
 
-/* ---------------- PWA ---------------- */
+/* ---------------- PWA + تحديث إجباري ---------------- */
+let currentBuild = null;
+let reloading = false;
+
+function showUpdating() {
+  let el = document.getElementById('updateOverlay');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'updateOverlay';
+    el.className = 'update-overlay';
+    el.innerHTML = '<div class="update-box"><div class="spinner"></div><b>بيتم التحديث…</b><span>بنحمّل آخر نسخة من التطبيق</span></div>';
+    document.body.appendChild(el);
+  }
+}
+
+function forceReload() {
+  if (reloading) return;
+  reloading = true;
+  showUpdating();
+  setTimeout(() => { window.location.reload(); }, 600);
+}
+
+async function checkBuild() {
+  if (reloading) return;
+  try {
+    const res = await fetch('/api/version', { cache: 'no-store' });
+    const data = await res.json();
+    if (!currentBuild) { currentBuild = data.build; return; }
+    if (data.build && data.build !== currentBuild) forceReload();
+  } catch (e) { /* أوفلاين: نكمل بالنسخة اللي عندنا */ }
+}
+
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('/sw.js').catch(() => { /* مش مشكلة لو فشل */ });
+    navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).then((reg) => {
+      reg.update().catch(() => {});
+      // أول ما الـ SW الجديد ياخد السيطرة، بنعمل ريلود مرة واحدة عشان نشتغل على النسخة الجديدة
+      navigator.serviceWorker.addEventListener('controllerchange', () => forceReload());
+    }).catch(() => { /* مش مشكلة لو فشل */ });
   });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') checkBuild();
+  });
+  setInterval(checkBuild, 120000);
 }
 
 (async function boot() {
   applyStaticI18n();
   bindLogin();
+  checkBuild();
   try {
-    const data = await api('/api/me');
+    const data = await api('/api/session');
     await showApp(data.user);
   } catch (e) {
     showLogin();

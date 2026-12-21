@@ -1,7 +1,7 @@
 'use strict';
 // Service Worker: بيخزن هيكل التطبيق (الصفحة + الملفات الثابتة) عشان يفتح بسرعة،
 // وكل نداءات الـ API بتروح للشبكة على طول (مفيش تخزين لبيانات الحضور).
-const CACHE = 'wa-shell-v4';
+const CACHE = 'wa-shell-v5';
 const SHELL = [
   '/',
   '/index.html',
@@ -22,6 +22,9 @@ self.addEventListener('install', (event) => {
 });
 
 self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    self.clients.claim(),
+  );
   event.waitUntil(
     caches.keys()
       .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
