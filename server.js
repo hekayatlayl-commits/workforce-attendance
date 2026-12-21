@@ -18,6 +18,9 @@ async function bootstrap() {
   await perms.ensureCatalog();
   await seed();
   await backfillPermissions();
+  setInterval(() => {
+    checkOfflineShifts().catch((e) => console.error('offline check:', e.message));
+  }, OFFLINE_CHECK_MS);
 }
 
 // أي مفتاح صلاحية جديد يتضاف للكتالوج بيتوزع على الحسابات اللي معاها الصلاحية الأم
@@ -585,6 +588,8 @@ app.post('/api/admin/permissions', perms.requirePerm('admin.permissions.manage')
 const DEFAULT_RADIUS_M = 100;
 const GEOFENCE_MIN_OUT_PINGS = 2;
 const GEOFENCE_GRACE_SECONDS = 60;
+const STALE_PING_SECONDS = 300;        // بعد ٥ دقايق من غير قراءة بنعتبر الاتصال اتقطع
+const OFFLINE_CHECK_MS = 60 * 1000;    // فحص دوري للاتصالات المقطوعة
 
 function distanceMeters(lat1, lng1, lat2, lng2) {
   const R = 6371000;
@@ -626,6 +631,40 @@ function mapUrl(lat, lng) {
   return `https://maps.google.com/?q=${lat},${lng}`;
 }
 
+/** وقت القراءة: بنقبل وقت العميل (للقراءات اللي اتخزنت أوفلاين) بحدود معقولة */
+function clampPingTime(raw) {
+  const now = Date.now();
+  if (!raw) return new Date(now).toISOString();
+  const ts = new Date(raw).getTime();
+  if (!Number.isFinite(ts)) return new Date(now).toISOString();
+  const min = now - 12 * 60 * 60 * 1000;
+  return new Date(Math.min(Math.max(ts, min), now)).toISOString();
+}
+
+async function adminsWithLocationPerm() {
+  return db.prepare(`SELECT DISTINCT u.id FROM user_permissions up JOIN users u ON u.id = up.user_id
+    WHERE up.permission_key IN ('admin.records.view_all', 'admin.location.manage') AND u.active = 1`).all();
+}
+
+/** فحص دوري: موظف لسه مسجّل حضور بس قراءاته وقفت → إشعار للأدمن */
+async function checkOfflineShifts() {
+  const cutoff = new Date(Date.now() - STALE_PING_SECONDS * 1000).toISOString();
+  const rows = await db.prepare(`SELECT a.id, a.user_id, a.check_in_at, a.last_ping_at, u.name
+    FROM attendance a JOIN users u ON u.id = a.user_id
+    WHERE a.work_date = ? AND a.check_in_at IS NOT NULL AND a.check_out_at IS NULL
+      AND a.offline_alerted_at IS NULL
+      AND (a.last_ping_at < ? OR (a.last_ping_at IS NULL AND a.check_in_at < ?))`).all(t.dayKey(), cutoff, cutoff);
+  if (!rows.length) return;
+  const admins = await adminsWithLocationPerm();
+  for (const r of rows) {
+    const when = r.last_ping_at ? `آخر قراءة كانت ${t.timeHM(new Date(r.last_ping_at))}` : 'مفيش أي قراءة موقع من ساعة الحضور';
+    for (const admin of admins) {
+      await notify(admin.id, 'انقطع الاتصال', `${r.name} لسه مسجّل حضور بس مفيش قراءات موقع من أكتر من ٥ دقايق — ${when}.`);
+    }
+    await db.prepare('UPDATE attendance SET offline_alerted_at = ? WHERE id = ?').run(new Date().toISOString(), r.id);
+  }
+}
+
 app.get('/api/location/status', requireAuth, async (req, res) => {
   const rec = await getRecord(req.user.id, t.dayKey());
   res.json({
@@ -657,9 +696,11 @@ app.post('/api/location/ping', perms.requirePerm('attendance.location_track'), a
     inRange = distance <= area.radius_m;
   }
 
-  const at = new Date().toISOString();
+  const at = clampPingTime(req.body?.recorded_at);
   await db.prepare(`INSERT INTO location_pings (attendance_id, user_id, lat, lng, accuracy, distance_m, in_range, recorded_at)
     VALUES (?,?,?,?,?,?,?,?)`).run(rec.id, req.user.id, lat, lng, accuracy, distance, inRange === null ? null : (inRange ? 1 : 0), at);
+
+  await db.prepare('UPDATE attendance SET last_ping_at = ?, offline_alerted_at = NULL WHERE id = ?').run(at, rec.id);
 
   let alerted = false;
   if (inRange === false) {
@@ -705,6 +746,8 @@ app.get('/api/admin/location', perms.requirePerm('admin.records.view_all'), asyn
       check_in: t.timeHM(new Date(r.check_in_at)),
       ping_count: Number(count.c),
       out_of_range: !!(r.geofence_out_since && (!last || last.in_range === 0)),
+      offline: last ? (Date.now() - new Date(last.recorded_at).getTime()) / 1000 > STALE_PING_SECONDS : true,
+      stale_seconds: last ? Math.round((Date.now() - new Date(last.recorded_at).getTime()) / 1000) : null,
       area: await areaFor(r.user_id),
       last: last ? {
         lat: last.lat,

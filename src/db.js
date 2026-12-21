@@ -148,6 +148,8 @@ CREATE INDEX IF NOT EXISTS idx_location_pings_user ON location_pings (user_id, r
 ALTER TABLE attendance ADD COLUMN IF NOT EXISTS geofence_out_since TEXT;
 ALTER TABLE attendance ADD COLUMN IF NOT EXISTS geofence_out_count INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE attendance ADD COLUMN IF NOT EXISTS geofence_alerted_at TEXT;
+ALTER TABLE attendance ADD COLUMN IF NOT EXISTS last_ping_at TEXT;
+ALTER TABLE attendance ADD COLUMN IF NOT EXISTS offline_alerted_at TEXT;
 `;
 
 const ID_TABLES = ['users', 'attendance', 'leave_requests', 'correction_requests', 'notifications'];

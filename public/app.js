@@ -668,7 +668,12 @@ async function adminPermissions(body) {
 }
 
 /* ---------------- تتبّع الموقع أثناء الحضور ---------------- */
-const track = { active: false, watchId: null, timer: null, last: null, lastSentAt: 0, denied: false, sending: false };
+const track = { active: false, watchId: null, timer: null, last: null, lastSentAt: 0, denied: false, sending: false, offline: false, queue: [] };
+
+try {
+  const savedQueue = JSON.parse(localStorage.getItem('wa_ping_queue') || '[]');
+  if (Array.isArray(savedQueue)) track.queue = savedQueue;
+} catch (e) { /* ignore */ }
 
 function metersBetween(a, b) {
   const R = 6371000;
@@ -677,6 +682,40 @@ function metersBetween(a, b) {
   const dLng = rad(b.lng - a.lng);
   const h = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLng / 2) ** 2;
   return Math.round(2 * R * Math.asin(Math.sqrt(h)));
+}
+
+function saveQueue() {
+  try { localStorage.setItem('wa_ping_queue', JSON.stringify(track.queue)); } catch (e) { /* ignore */ }
+}
+
+function queuePing(pos) {
+  track.queue.push({ lat: pos.lat, lng: pos.lng, accuracy: pos.accuracy, recorded_at: new Date().toISOString() });
+  if (track.queue.length > 240) track.queue.shift();
+  saveQueue();
+  track.offline = true;
+  renderTrackBanner();
+}
+
+async function flushQueue() {
+  if (!track.queue.length) return;
+  const pending = track.queue.slice(0, 60);
+  for (const item of pending) {
+    try {
+      await api('/api/location/ping', {
+        method: 'POST',
+        body: { lat: item.lat, lng: item.lng, accuracy: item.accuracy, recorded_at: item.recorded_at },
+      });
+      track.queue.shift();
+    } catch (err) {
+      if (/مسجّل انصراف|مش مسجّل حضور|صلاحية/.test(err.message)) stopTracking();
+      break;
+    }
+  }
+  saveQueue();
+  if (!track.queue.length) {
+    track.offline = false;
+    renderTrackBanner();
+  }
 }
 
 function trackBannerHtml() {
@@ -689,6 +728,12 @@ function trackBannerHtml() {
   }
   if (!track.active) {
     return `<div class="card" style="padding:12px 14px;margin-bottom:12px"><div class="geo-note">تتبّع الموقع بيبدأ لوحده بعد تسجيل الحضور، وبيقف مع تسجيل الانصراف.</div></div>`;
+  }
+  if (track.offline) {
+    return `<div class="card" style="border-right:4px solid #b45309;padding:12px 14px;margin-bottom:12px">
+      <b style="font-size:13.5px">غير متصل — ${track.queue.length} قراءة في الانتظار</b>
+      <div class="geo-note" style="margin-top:6px">النت واقف أو السيرفر مش متاح. القراءات محفوظة على جهازك وهتتبعت لوحدها أول ما الاتصال يرجع.</div>
+    </div>`;
   }
   return `<div class="card" style="border-right:4px solid #0f766e;padding:12px 14px;margin-bottom:12px">
     <b style="font-size:13.5px">تتبّع الموقع شغّال</b>
@@ -703,13 +748,17 @@ function renderTrackBanner() {
 
 async function sendPing(pos) {
   if (track.sending) return;
+  if (!navigator.onLine) { queuePing(pos); return; }
   track.sending = true;
   try {
+    if (track.queue.length) await flushQueue();
     const res = await api('/api/location/ping', { method: 'POST', body: { lat: pos.lat, lng: pos.lng, accuracy: pos.accuracy } });
     track.lastSentAt = Date.now();
+    track.offline = false;
     if (res.in_range === false) toast(`انت خارج نطاق العمل (${res.distance_m} متر)`, 'error');
   } catch (err) {
     if (/مسجّل انصراف|مش مسجّل حضور|صلاحية/.test(err.message)) stopTracking();
+    else queuePing(pos);
   } finally {
     track.sending = false;
   }
@@ -774,9 +823,11 @@ async function adminLocation(body) {
   const areas = can('admin.location.manage') ? await api('/api/admin/work-areas').catch(() => null) : null;
 
   const rowsHtml = data.rows.length ? data.rows.map((r) => {
-    const status = !r.area
-      ? '<span class="pill grey"><span class="dot"></span>من غير نطاق</span>'
-      : (r.out_of_range ? '<span class="pill amber"><span class="dot"></span>خارج النطاق</span>' : '<span class="pill"><span class="dot"></span>داخل النطاق</span>');
+    const status = r.offline
+      ? '<span class="pill amber"><span class="dot"></span>انقطع الاتصال</span>'
+      : (!r.area
+        ? '<span class="pill grey"><span class="dot"></span>من غير نطاق</span>'
+        : (r.out_of_range ? '<span class="pill amber"><span class="dot"></span>خارج النطاق</span>' : '<span class="pill"><span class="dot"></span>داخل النطاق</span>'));
     const last = r.last;
     return `<div class="card" style="box-shadow:none;border:1px solid var(--line);margin:0 0 10px;padding:12px 14px">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
@@ -788,7 +839,7 @@ async function adminLocation(body) {
       </div>
       <div class="geo-note" style="margin-top:8px">
         ${last
-          ? `آخر تحديث ${agoLabel(last.seconds_ago)}${last.distance_m != null ? ` · بعيد عن المركز ${last.distance_m} متر` : ''}${last.accuracy ? ` · دقة ±${Math.round(last.accuracy)} م` : ''}`
+          ? `${r.offline ? 'آخر موقع معروف — ' : ''}آخر تحديث ${agoLabel(last.seconds_ago)}${last.distance_m != null ? ` · بعيد عن المركز ${last.distance_m} متر` : ''}${last.accuracy ? ` · دقة ±${Math.round(last.accuracy)} م` : ''}`
           : 'مفيش قراءات موقع لسه — التتبّع بيبدأ من موبايل الموظف وهو فاتح الصفحة.'}
       </div>
       <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
@@ -972,6 +1023,9 @@ async function logout() {
   try { await api('/api/logout', { method: 'POST' }); } catch (e) { /* ignore */ }
   showLogin();
 }
+
+window.addEventListener('online', () => { flushQueue().catch(() => {}); });
+window.addEventListener('offline', () => { track.offline = true; renderTrackBanner(); });
 
 /* ---------------- PWA ---------------- */
 if ('serviceWorker' in navigator) {
