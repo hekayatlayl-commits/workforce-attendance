@@ -566,3 +566,9 @@ input, select, textarea { font-family: inherit; font-size: 15px; color: var(--te
   0%, 100% { box-shadow: 0 0 0 0 rgba(18, 183, 106, .45); }
   50% { box-shadow: 0 0 0 5px rgba(18, 183, 106, 0); }
 }
+
+/* اختيار أيام العمل */
+.sched-days { display: flex; flex-wrap: wrap; gap: 6px; }
+.sched-day { display: inline-flex; align-items: center; gap: 6px; padding: 7px 10px; border: 1px solid var(--line); border-radius: 999px; font-size: 12.5px; cursor: pointer; background: var(--card); }
+.sched-day input { accent-color: var(--green); }
+.sched-day:has(input:checked) { border-color: var(--green); background: var(--green-soft); color: var(--green-dark); font-weight: 700; }

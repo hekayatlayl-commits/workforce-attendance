@@ -169,6 +169,7 @@ function viewToday() {
         <button class="btn btn-outline" id="checkOutBtn" disabled>${t("تسجيل الانصراف")}</button>
       </div>
       <p class="geo-note" id="geoNote">${t("اللوكيشن بيتسجل مع الحضور والانصراف بس.")}</p>
+      <p class="geo-note" id="schedNote"></p>
     </div>
     <div class="card">
       <div class="card-title"><h2>${t("ملخص الشهر")}</h2><span class="sub" id="summaryMonth">${monthLabel(monthNow())}</span></div>
@@ -199,6 +200,10 @@ async function loadToday() {
     outBtn.textContent = rec && rec.check_out ? t("مسجّل انصراف {1}", { p1: (rec.check_out) }) : t("تسجيل الانصراف");
     inBtn.onclick = () => punch('in', inBtn);
     outBtn.onclick = () => punch('out', outBtn);
+    const schedNote = $('#schedNote');
+    if (schedNote && today.work_start) {
+      schedNote.textContent = t("مواعيدك: من {1} لـ {2}", { p1: today.work_start, p2: today.work_end || '—' });
+    }
     await syncTracking();
   } catch (err) {
     // السيرفر ما ردّش: الزراير بتفضل شغالة بدل ما تتقفل، والمستخدم بيعرف إن فيه مشكلة
@@ -333,7 +338,7 @@ async function loadHistory() {
               <td>${r.check_in || '—'}</td>
               <td>${r.check_out || '—'}</td>
               <td>${fmtHours(r.net_hours)}</td>
-              <td>${r.late_minutes ? statusChip('late') : statusChip(r.status)}</td>
+              <td>${r.late_minutes ? statusChip('late') : ''}${r.early_leave_minutes ? `<span class="pill amber"><span class="dot"></span>${t("انصراف مبكر {1} دقيقة", { p1: (r.early_leave_minutes) })}</span>` : ''}${!r.late_minutes && !r.early_leave_minutes ? statusChip(r.status) : ''}</td>
             </tr>`).join('')}
         </tbody>
       </table>`;
@@ -627,6 +632,28 @@ async function loadAdmin() {
   return adminRecords(body);
 }
 
+const DAY_KEYS = [0, 1, 2, 3, 4, 5, 6];
+function dayName(d) {
+  return [t("الأحد"), t("الاثنين"), t("الثلاثاء"), t("الأربعاء"), t("الخميس"), t("الجمعة"), t("السبت")][d] || '';
+}
+
+function scheduleFormHtml(id, sched) {
+  return `
+    <form class="form-grid sched-form" data-sched-form="${id}" style="margin-top:10px">
+      <div class="two-col">
+        <label class="field"><span>${t("الحضور")}</span><input type="time" name="start" value="${esc(sched.start)}" required /></label>
+        <label class="field"><span>${t("الانصراف")}</span><input type="time" name="end" value="${esc(sched.end)}" required /></label>
+      </div>
+      <div class="sched-days">
+        ${DAY_KEYS.map((d) => `<label class="sched-day"><input type="checkbox" name="day" value="${d}" ${sched.days.includes(d) ? 'checked' : ''} /><span>${dayName(d)}</span></label>`).join('')}
+      </div>
+      <div class="btn-row">
+        <button class="btn btn-primary btn-sm" type="submit">${t("حفظ المواعيد")}</button>
+        <button class="btn btn-ghost btn-sm" type="button" data-sched-reset="${id}">${t("رجّع للافتراضي")}</button>
+      </div>
+    </form>`;
+}
+
 async function adminEmployees(body) {
   const data = await api('/api/admin/employees');
   const devData = can('admin.devices.manage') ? await api('/api/admin/devices').catch(() => ({ devices: [] })) : { devices: [] };
@@ -668,6 +695,7 @@ async function adminEmployees(body) {
             <div class="grow">
               <div class="t1">${esc(u.name)} ${onlineBadge(u.today_status === 'open')} ${u.active ? '' : t("<span class=\"pill red\"><span class=\"dot\"></span>موقوف</span>")}</div>
               <div class="t2">${esc(u.employee_code || '—')} · ${esc(u.job_title || '—')} · ${esc(u.username)}</div>
+              <div class="t2">⏰ ${u.schedule ? `${esc(u.schedule.start)} – ${esc(u.schedule.end)} · ${u.schedule.custom ? t("مواعيد خاصة") : t("المواعيد الافتراضية")}` : '—'}</div>
             </div>
           </div>
           <div class="btn-row emp-actions">
@@ -677,9 +705,11 @@ async function adminEmployees(body) {
               <option value="admin" ${u.role === 'admin' ? 'selected' : ''}>${t("أدمن")}</option>
             </select>
             <button class="btn btn-ghost btn-sm" data-toggle="${u.id}" data-active="${u.active ? 1 : 0}">${u.active ? t("إيقاف") : t("تفعيل")}</button>
+            <button class="btn btn-ghost btn-sm" data-sched-toggle="${u.id}">${t("المواعيد")}</button>
             <button class="btn btn-ghost btn-sm" data-reset="${u.id}">${t("كلمة المرور")}</button>
             <button class="btn btn-ghost btn-sm" data-del="${u.id}">${t("حذف")}</button>
           </div>
+          <div id="sched-${u.id}"></div>
           ${deviceBlock(u, devData.devices)}
         </div>`).join('') || t("<div class=\"empty\">مفيش موظفين.</div>")}
     </div>
@@ -697,6 +727,38 @@ async function adminEmployees(body) {
       adminEmployees(body);
     } catch (err) { toast(err.message, 'error'); }
   };
+
+  body.querySelectorAll('[data-sched-toggle]').forEach((b) => {
+    b.onclick = async () => {
+      const id = b.dataset.schedToggle;
+      const box = document.getElementById(`sched-${id}`);
+      if (!box) return;
+      if (box.dataset.open === '1') { box.innerHTML = ''; box.dataset.open = '0'; return; }
+      try {
+        const data = await api(`/api/admin/users/${id}/schedule`);
+        box.innerHTML = scheduleFormHtml(id, data.schedule);
+        box.dataset.open = '1';
+        const form = box.querySelector('[data-sched-form]');
+        form.onsubmit = async (e) => {
+          e.preventDefault();
+          const fd = new FormData(form);
+          const days = fd.getAll('day').map(Number);
+          try {
+            await api(`/api/admin/users/${id}/schedule`, { method: 'POST', body: { start: fd.get('start'), end: fd.get('end'), days } });
+            toast(t("تم حفظ المواعيد"));
+            adminEmployees(body);
+          } catch (err) { toast(err.message, 'error'); }
+        };
+        box.querySelector('[data-sched-reset]').onclick = async () => {
+          try {
+            await api(`/api/admin/users/${id}/schedule`, { method: 'POST', body: { reset: true } });
+            toast(t("رجعت للافتراضي"));
+            adminEmployees(body);
+          } catch (err) { toast(err.message, 'error'); }
+        };
+      } catch (err) { toast(err.message, 'error'); }
+    };
+  });
 
   body.querySelectorAll('[data-toggle]').forEach((b) => {
     b.onclick = async () => {
@@ -1250,6 +1312,13 @@ async function loadSettings() {
         <div class="card-title"><h2>${t("إعدادات الأدمن")}</h2></div>
         <form id="adminCfgForm" class="form-grid">
           <label class="field"><span>${t("نصف القطر الافتراضي (متر)")}</span><input name="default_radius" inputmode="numeric" value="${cfg.default_radius}" required /></label>
+          <div class="two-col">
+            <label class="field"><span>${t("بداية العمل الافتراضية")}</span><input type="time" name="sched_start" value="${esc((cfg.schedule_defaults || {}).start || '09:00')}" /></label>
+            <label class="field"><span>${t("نهاية العمل الافتراضية")}</span><input type="time" name="sched_end" value="${esc((cfg.schedule_defaults || {}).end || '17:00')}" /></label>
+          </div>
+          <div class="sched-days">
+            ${DAY_KEYS.map((d) => `<label class="sched-day"><input type="checkbox" name="sched_day" value="${d}" ${((cfg.schedule_defaults || {}).days || [0,1,2,3,4]).includes(d) ? 'checked' : ''} /><span>${dayName(d)}</span></label>`).join('')}
+          </div>
           <label class="field"><span>${t("مين يوصلهم إشعار الخروج من النطاق؟")}</span>
             <select name="alert_audience">
               <option value="admins" ${cfg.alert_audience === 'admins' ? 'selected' : ''}>${t("الأدمن بس")}</option>
@@ -1263,6 +1332,7 @@ async function loadSettings() {
         const fd = new FormData(e.target);
         try {
           await api('/api/admin/settings', { method: 'POST', body: { default_radius: Number(fd.get('default_radius')), alert_audience: fd.get('alert_audience') } });
+          await api('/api/admin/settings', { method: 'POST', body: { schedule_defaults: { start: fd.get('sched_start'), end: fd.get('sched_end'), days: fd.getAll('sched_day').map(Number) } } });
           toast(t("تم الحفظ"));
         } catch (err) { toast(err.message, 'error'); }
       };

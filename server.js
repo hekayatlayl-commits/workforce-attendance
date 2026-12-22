@@ -6,6 +6,7 @@ const { hashPassword, verifyPassword, newToken } = require('./src/auth');
 const t = require('./src/time');
 const { seed } = require('./src/seed');
 const perms = require('./src/permissions');
+const schedule = require('./src/schedule');
 const audit = require('./src/audit');
 const { localize, leaveType } = require('./src/i18n');
 const { buildWorkbook } = require('./src/xlsx');
@@ -26,6 +27,7 @@ async function bootstrap() {
   await audit.ensure();
   await seed();
   await backfillPermissions();
+  await schedule.load(); // مواعيد العمل: الافتراضي + التخصيص لكل حساب
   await flagDefaultPasswords();
   await ensurePrimaryAdmin();
   setInterval(() => {
@@ -180,7 +182,10 @@ function recordView(r) {
     check_in: r.check_in_at ? t.timeHM(new Date(r.check_in_at)) : null,
     check_out: r.check_out_at ? t.timeHM(new Date(r.check_out_at)) : null,
     net_hours: netMin === null ? null : round1(netMin / 60),
-    late_minutes: r.check_in_at ? t.lateMinutes(r.check_in_at, WORK_START) : 0,
+    late_minutes: r.check_in_at ? schedule.lateMinutes(r.user_id, r.check_in_at) : 0,
+    early_leave_minutes: r.check_out_at ? schedule.earlyLeaveMinutes(r.user_id, r.check_out_at) : 0,
+    work_start: schedule.get(r.user_id).start,
+    work_end: schedule.get(r.user_id).end,
     overtime_approved: !!r.overtime_approved,
     status: !r.check_in_at ? 'absent' : (r.check_out_at ? 'present' : 'open'),
   };
@@ -221,14 +226,14 @@ async function monthSummary(userId, month) {
       netMin += nm;
       if (r.overtime_approved && nm > STANDARD_MIN) otMin += nm - STANDARD_MIN;
     }
-    if (t.lateMinutes(r.check_in_at, WORK_START) > 0) lateDays += 1;
+    if (schedule.lateMinutes(userId, r.check_in_at) > 0) lateDays += 1;
   }
 
   let absent = 0;
   for (const day of t.monthDays(month)) {
     if (day >= today) break; // النهارده لسه مخلصش، مش بيتحسب غياب
     if (day < joined) continue;
-    if (!t.isWorkDay(day)) continue;
+    if (!schedule.isWorkDay(userId, day)) continue;
     if (presentDates.has(day) || leaveSet.has(day)) continue;
     absent += 1;
   }
@@ -342,7 +347,9 @@ app.get('/api/today', requireAuth, async (req, res) => {
   res.json({
     today,
     server_time: nowIso(),
-    work_start: WORK_START,
+    work_start: schedule.get(req.user.id).start,
+    work_end: schedule.get(req.user.id).end,
+    work_days: schedule.get(req.user.id).days,
     standard_hours: STANDARD_MIN / 60,
     record: recordView(record),
     on_leave: leave ? leaveType(req.lang, leave.type) : null,
@@ -484,13 +491,13 @@ app.post('/api/check-in', perms.requirePerm('attendance.check_in'), async (req, 
       VALUES (?,?,?,?,?,?)`).run(req.user.id, today, at, geo.lat, geo.lng, geo.accuracy);
   }
   await auditPunch(req.user, 'in', at, geo);
-  const late = t.lateMinutes(at, WORK_START);
+  const late = schedule.lateMinutes(req.user.id, at);
   const saved = recordView(await getRecord(req.user.id, today));
   res.json({ record: saved, late_minutes: late });
   notifyPunch(req.user, 'in', at, geo).catch(() => {});
   if (late > 0) notify(req.user.id,
-    'تسجيل حضور متأخر', `سجّلت حضور ${t.timeHM(new Date(at))}، يعني متأخر ${late} دقيقة عن ${WORK_START}.`,
-    'Late check-in', `You checked in at ${t.timeHM(new Date(at))}, which is ${late} minutes after ${WORK_START}.`).catch(() => {});
+    'تسجيل حضور متأخر', `سجّلت حضور ${t.timeHM(new Date(at))}، يعني متأخر ${late} دقيقة عن ${schedule.get(req.user.id).start}.`,
+    'Late check-in', `You checked in at ${t.timeHM(new Date(at))}, which is ${late} minutes after ${schedule.get(req.user.id).start}.`).catch(() => {});
 });
 
 app.post('/api/check-out', perms.requirePerm('attendance.check_out'), async (req, res) => {
@@ -609,6 +616,7 @@ app.get('/api/admin/employees', perms.requireAnyPerm(['admin.employees.manage', 
         ...(await publicUser(u)),
         created_at: u.created_at,
         today_status: rec && rec.check_in_at ? (rec.check_out_at ? 'present' : 'open') : 'absent',
+        schedule: schedule.get(u.id),
         month_summary: await monthSummary(u.id, t.monthKey()),
       };
     })),
@@ -996,15 +1004,65 @@ async function runAttendanceAlerts() {
   return sent;
 }
 
+// مواعيد العمل لكل حساب
+app.get('/api/admin/users/:id/schedule', perms.requirePerm('admin.settings.manage'), async (req, res) => {
+  const id = Number(req.params.id);
+  const u = await db.prepare('SELECT id, name FROM users WHERE id = ?').get(id);
+  if (!u) return res.status(404).json({ error: 'الحساب مش موجود.' });
+  res.json({ user: u, schedule: schedule.get(id), defaults: schedule.all().defaults });
+});
+
+app.post('/api/admin/users/:id/schedule', perms.requirePerm('admin.settings.manage'), async (req, res) => {
+  const id = Number(req.params.id);
+  const u = await db.prepare('SELECT id, name FROM users WHERE id = ?').get(id);
+  if (!u) return res.status(404).json({ error: 'الحساب مش موجود.' });
+  const before = schedule.get(id);
+  try {
+    if (req.body && req.body.reset) await schedule.clear(id);
+    else await schedule.set(id, { start: String(req.body?.start || ''), end: String(req.body?.end || ''), days: req.body?.days }, req.user.id);
+  } catch (err) { return res.status(400).json({ error: err.message }); }
+  const after = schedule.get(id);
+  await audit.record(req, {
+    action: 'schedule.update', targetType: 'user', targetId: id, targetName: u.name,
+    summaryAr: req.body && req.body.reset
+      ? `رجّع مواعيد «${u.name}» للافتراضي (${after.start} – ${after.end})`
+      : `حدّد مواعيد «${u.name}»: من ${after.start} لـ ${after.end}، أيام ${after.days.join(',')}`,
+    summaryEn: req.body && req.body.reset
+      ? `Reset ${u.name}'s schedule to the default (${after.start} - ${after.end})`
+      : `Set ${u.name}'s schedule: ${after.start} to ${after.end}, days ${after.days.join(',')}`,
+    details: { before, after },
+  });
+  res.json({ ok: true, schedule: after });
+});
+
 app.get('/api/admin/settings', perms.requireAnyPerm(['admin.location.manage', 'admin.settings.manage']), async (req, res) => {
   res.json({
     default_radius: Number(await getSetting('geofence.radius_m')) || DEFAULT_RADIUS_M,
     alert_audience: (await getSetting('alerts.audience')) || 'admins',
+    schedule_defaults: schedule.all().defaults,
     ...(await alertSettings()),
   });
 });
 
 app.post('/api/admin/settings', perms.requireAnyPerm(['admin.location.manage', 'admin.settings.manage']), async (req, res) => {
+  if (req.body && req.body.schedule_defaults !== undefined) {
+    if (!(await perms.has(req.user.id, 'admin.settings.manage'))) {
+      return res.status(403).json({ error: 'مالكش صلاحية تعديل مواعيد العمل.' });
+    }
+    const sd = req.body.schedule_defaults || {};
+    const before = schedule.all().defaults;
+    try {
+      await schedule.setDefaults({ start: String(sd.start || ''), end: String(sd.end || ''), days: sd.days });
+    } catch (err) { return res.status(400).json({ error: err.message }); }
+    const after = schedule.all().defaults;
+    await audit.record(req, {
+      action: 'schedule.defaults', targetType: 'settings', targetName: null,
+      summaryAr: `عدّل المواعيد الافتراضية: من ${after.start} لـ ${after.end}، أيام ${after.days.join(',')}`,
+      summaryEn: `Changed the default schedule: ${after.start} to ${after.end}, days ${after.days.join(',')}`,
+      details: { before, after },
+    });
+    return res.json({ ok: true, schedule_defaults: after });
+  }
   if (req.body && req.body.alerts !== undefined) {
     if (!(await perms.has(req.user.id, 'admin.settings.manage'))) {
       return res.status(403).json({ error: 'مالكش صلاحية تعديل إعدادات التنبيهات.' });
@@ -1067,7 +1125,7 @@ async function buildReport(userId, month) {
     if (day > today) continue;
     if (day < joined) continue; // الأيام اللي قبل إنشاء الحساب مش غياب
     const rec = byDate.get(day);
-    const workDay = t.isWorkDay(day);
+    const workDay = schedule.isWorkDay(userId, day);
     let status = 'weekend';
     if (workDay) {
       if (rec && rec.check_in_at) status = rec.check_out_at ? 'present' : 'open';
@@ -1085,6 +1143,7 @@ async function buildReport(userId, month) {
       check_out: view ? view.check_out : null,
       net_hours: view ? view.net_hours : null,
       late_minutes: view ? view.late_minutes : 0,
+      early_leave_minutes: view ? view.early_leave_minutes : 0,
       overtime_approved: view ? view.overtime_approved : false,
       note: rec ? rec.note : null,
     });
@@ -1746,23 +1805,22 @@ async function buildDay(date) {
   }
 
   // الغياب: موظف شغال، يوم عمل، ومفيش سجل ولا إجازة معتمدة (وبعد وقت التنبيه لو النهاردة)
-  if (t.isWorkDay(date)) {
-    const cfg = await alertSettings();
-    const presentIds = new Set(rows.map((r) => r.user_id));
-    const staff = await db.prepare("SELECT id, name FROM users WHERE active = 1 AND role <> 'admin'").all();
-    const dayDone = date < today || (date === today && t.timeHM() >= cfg.no_checkin_time);
-    if (dayDone) {
-      for (const u of staff) {
-        if (presentIds.has(u.id)) continue;
-        const onLeave = await db.prepare(`SELECT 1 AS ok FROM leave_requests WHERE user_id = ? AND status = 'approved'
-          AND start_date <= ? AND end_date >= ?`).get(u.id, date, date);
-        if (onLeave) continue;
-        items.push({
-          key: `absent:${u.id}`, type: 'absence', user_id: u.id, user_name: u.name,
-          status_label: 'absent', snapshot: date,
-          detail_ar: 'مفيش حضور مسجّل اليوم ده', detail_en: 'No check-in recorded',
-        });
-      }
+  const cfg = await alertSettings();
+  const presentIds = new Set(rows.map((r) => r.user_id));
+  const staff = await db.prepare("SELECT id, name FROM users WHERE active = 1 AND role <> 'admin'").all();
+  const dayDone = date < today || (date === today && t.timeHM() >= cfg.no_checkin_time);
+  if (dayDone) {
+    for (const u of staff) {
+      if (presentIds.has(u.id)) continue;
+      if (!schedule.isWorkDay(u.id, date)) continue; // يوم راحة بالنسبة للحساب ده
+      const onLeave = await db.prepare(`SELECT 1 AS ok FROM leave_requests WHERE user_id = ? AND status = 'approved'
+        AND start_date <= ? AND end_date >= ?`).get(u.id, date, date);
+      if (onLeave) continue;
+      items.push({
+        key: `absent:${u.id}`, type: 'absence', user_id: u.id, user_name: u.name,
+        status_label: 'absent', snapshot: date,
+        detail_ar: 'مفيش حضور مسجّل اليوم ده', detail_en: 'No check-in recorded',
+      });
     }
   }
 

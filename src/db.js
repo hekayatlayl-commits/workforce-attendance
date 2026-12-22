@@ -211,6 +211,15 @@ CREATE TABLE IF NOT EXISTS location_pings (
 CREATE INDEX IF NOT EXISTS idx_location_pings_attendance ON location_pings (attendance_id, recorded_at);
 CREATE INDEX IF NOT EXISTS idx_location_pings_user ON location_pings (user_id, recorded_at);
 
+CREATE TABLE IF NOT EXISTS user_schedules (
+  user_id    INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  work_start TEXT NOT NULL,
+  work_end   TEXT NOT NULL,
+  work_days  TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  updated_by INTEGER
+);
+
 ALTER TABLE attendance ADD COLUMN IF NOT EXISTS geofence_out_since TEXT;
 ALTER TABLE attendance ADD COLUMN IF NOT EXISTS geofence_out_count INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE attendance ADD COLUMN IF NOT EXISTS geofence_alerted_at TEXT;
