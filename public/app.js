@@ -1899,7 +1899,30 @@ async function adminConfig(body) {
       </label>
       <label class="field"><span>${t("حد التأخير (دقيقة)")}</span><input name="late_after_min" inputmode="numeric" value="${cfg.late_after_min}" required /></label>
       <button class="btn btn-primary" type="submit">${t("حفظ الإعدادات")}</button>
+    </form>
+
+    <div class="card-title" style="margin-top:18px"><h2>${t("مواعيد العمل الافتراضية")}</h2></div>
+    <p class="geo-note" style="text-align:right;margin:0 0 10px">${t("دي المواعيد اللي بتطبق على أي حساب مش متحدد له مواعيد خاصة من شاشة الموظفين.")}</p>
+    <form id="schedDefaultsForm" class="form-grid">
+      <div class="two-col">
+        <label class="field"><span>${t("بداية العمل الافتراضية")}</span><input type="time" name="start" value="${esc(((cfg.schedule_defaults || {}).start) || '09:00')}" required /></label>
+        <label class="field"><span>${t("نهاية العمل الافتراضية")}</span><input type="time" name="end" value="${esc(((cfg.schedule_defaults || {}).end) || '17:00')}" required /></label>
+      </div>
+      <div class="sched-days">
+        ${DAY_KEYS.map((d) => `<label class="sched-day"><input type="checkbox" name="day" value="${d}" ${(((cfg.schedule_defaults || {}).days) || [0,1,2,3,4]).includes(d) ? 'checked' : ''} /><span>${dayName(d)}</span></label>`).join('')}
+      </div>
+      <button class="btn btn-primary" type="submit">${t("حفظ المواعيد الافتراضية")}</button>
     </form>`;
+
+  const schedForm = $('#schedDefaultsForm');
+  if (schedForm) schedForm.onsubmit = async (e) => {
+    e.preventDefault();
+    const fd = new FormData(e.target);
+    try {
+      await api('/api/admin/settings', { method: 'POST', body: { schedule_defaults: { start: fd.get('start'), end: fd.get('end'), days: fd.getAll('day').map(Number) } } });
+      toast(t("تم حفظ المواعيد"));
+    } catch (err) { toast(err.message, 'error'); }
+  };
 
   const alertForm = $('#alertCfgForm');
   if (alertForm) alertForm.onsubmit = async (e) => {
