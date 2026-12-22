@@ -48,13 +48,28 @@ function toast(msg, kind = 'ok') {
   el._t = setTimeout(() => { el.className = 'toast'; }, 3200);
 }
 
+const API_TIMEOUT_MS = 20000;
+
 async function api(path, options = {}) {
-  const res = await fetch(path, {
-    headers: { 'Content-Type': 'application/json', 'X-Lang': (window.I18N ? I18N.getLang() : 'ar') },
-    credentials: 'same-origin',
-    ...options,
-    body: options.body ? JSON.stringify(options.body) : undefined,
-  });
+  // كل طلب له سقف زمني: لو السيرفر أو الشبكة ما ردّوش، بنرجّع خطأ بدل ما الشاشة تعلّق
+  const { timeoutMs = API_TIMEOUT_MS, ...opts } = options;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  let res;
+  try {
+    res = await fetch(path, {
+      headers: { 'Content-Type': 'application/json', 'X-Lang': (window.I18N ? I18N.getLang() : 'ar') },
+      credentials: 'same-origin',
+      ...opts,
+      signal: ctrl.signal,
+      body: opts.body ? JSON.stringify(opts.body) : undefined,
+    });
+  } catch (err) {
+    if (err && err.name === 'AbortError') throw new Error(t("السيرفر ما ردّش في الوقت المناسب. جرّب تاني."));
+    throw new Error(t("مفيش اتصال بالسيرفر. اتأكد من النت وجرّب تاني."));
+  } finally {
+    clearTimeout(timer);
+  }
   let data = {};
   try { data = await res.json(); } catch (e) { /* ignore */ }
   if (res.status === 401) { showLogin(); throw new Error(data.error || t("الجلسة منتهية")); }
@@ -155,82 +170,36 @@ function viewToday() {
 }
 
 async function loadToday() {
-  const [today, hist] = await Promise.all([api('/api/today'), api(`/api/history?month=${monthNow()}`)]);
-  $('#summaryBody').innerHTML = summaryHtml(hist.summary);
-
-  const rec = today.record;
-  const statusEl = $('#clockStatus');
-  if (today.on_leave && !rec) statusEl.innerHTML = `<span class="pill blue"><span class="dot"></span>${t("في إجازة معتمدة النهارده")}</span>`;
-  else if (rec && rec.check_out) statusEl.innerHTML = `<span class="pill grey"><span class="dot"></span>${t("تم تسجيل الانصراف ")}${rec.check_out}</span>`;
-  else if (rec && rec.check_in) statusEl.innerHTML = `<span class="pill"><span class="dot"></span>${t("حاضر من ")}${rec.check_in}${rec.late_minutes ? t(" · متأخر {1} دقيقة", { p1: (rec.late_minutes) }) : ''}</span>`;
-  else statusEl.innerHTML = `<span class="pill amber"><span class="dot"></span>${t("لسه مسجلتش حضور النهارده")}</span>`;
-
-  if (!canAny(['attendance.check_in', 'attendance.check_out'])) {
-    $('#geoNote').textContent = t("مالكش صلاحية تسجيل حضور أو انصراف. كلّم الأدمن.");
-  }
   const inBtn = $('#checkInBtn');
   const outBtn = $('#checkOutBtn');
-  inBtn.disabled = !today.can_check_in;
-  outBtn.disabled = !today.can_check_out;
-  inBtn.textContent = rec && rec.check_in ? t("مسجّل حضور {1}", { p1: (rec.check_in) }) : t("تسجيل الحضور");
-  outBtn.textContent = rec && rec.check_out ? t("مسجّل انصراف {1}", { p1: (rec.check_out) }) : t("تسجيل الانصراف");
-  inBtn.onclick = () => punch('in', inBtn);
-  outBtn.onclick = () => punch('out', outBtn);
-  await syncTracking();
-}
-
-const GEO_TIMEOUT_MS = 12000;
-const GEO_REUSE_MS = 45000;
-
-function getPosition() {
-  // لو التتبّع شغال وماسك موقع حديث، بنستخدمه بدل ما نطلب من المتصفح تاني
-  // (طلب تاني والـ watch شغال ممكن يعلّق على بعض المتصفحات).
-  if (track && track.last && track.at && Date.now() - track.at < GEO_REUSE_MS) {
-    return Promise.resolve({ lat: track.last.lat, lng: track.last.lng, accuracy: track.last.accuracy });
-  }
-  return new Promise((resolve, reject) => {
-    if (!navigator.geolocation) return reject(new Error(t("المتصفح مش بيدعم تحديد الموقع.")));
-    let done = false;
-    const finish = (fn, value) => { if (done) return; done = true; clearTimeout(timer); fn(value); };
-    // ساعة أمان: لو المتصفح ما ردّش خالص (زي لما المستخدم يسيب نافذة السماح مفتوحة)
-    // بنفكّ الزرار وبنديله رسالة، عشان الشاشة ما تعلّقش أبدًا.
-    const timer = setTimeout(() => finish(reject, new Error(t("المتصفح ما ردّش على طلب اللوكيشن. افتح اللوكيشن وجرّب تاني."))), GEO_TIMEOUT_MS + 3000);
-    navigator.geolocation.getCurrentPosition(
-      (pos) => finish(resolve, { lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: pos.coords.accuracy }),
-      (err) => finish(reject, new Error(err.code === 1
-        ? t("لازم تسمح للمتصفح بالوصول للوكيشن عشان نقدر نسجّل.")
-        : t("مش قادرين نحدد مكانك. جرّب تاني في مكان مفتوح."))),
-      { enableHighAccuracy: true, timeout: GEO_TIMEOUT_MS, maximumAge: 30000 },
-    );
-  });
-}
-
-async function punch(kind, btn) {
-  if (btn.dataset.busy === '1') return;
-  btn.dataset.busy = '1';
-  const original = btn.textContent;
-  btn.disabled = true;
-  btn.textContent = t("بنجيب اللوكيشن…");
-  let saved = false;
   try {
-    const geo = await getPosition();
-    btn.textContent = t("بنحفظ…");
-    const res = await api(`/api/${kind === 'in' ? 'check-in' : 'check-out'}`, {
-      method: 'POST',
-      body: { ...geo, device_id: deviceId(), platform: navigator.platform || '' },
-    });
-    saved = true;
-    toast(kind === 'in' ? t("تم تسجيل حضورك") : t("تم تسجيل انصرافك"));
-    if (kind === 'in') startTracking(); else stopTracking();
-    if (kind === 'in' && res.late_minutes > 0) toast(t("سجّلت متأخر {1} دقيقة", { p1: (res.late_minutes) }), 'error');
+    const [today, hist] = await Promise.all([api('/api/today'), api(`/api/history?month=${monthNow()}`)]);
+    $('#summaryBody').innerHTML = summaryHtml(hist.summary);
+
+    const rec = today.record;
+    const statusEl = $('#clockStatus');
+    if (today.on_leave && !rec) statusEl.innerHTML = `<span class="pill blue"><span class="dot"></span>${t("في إجازة معتمدة النهارده")}</span>`;
+    else if (rec && rec.check_out) statusEl.innerHTML = `<span class="pill grey"><span class="dot"></span>${t("تم تسجيل الانصراف ")}${rec.check_out}</span>`;
+    else if (rec && rec.check_in) statusEl.innerHTML = `<span class="pill"><span class="dot"></span>${t("حاضر من ")}${rec.check_in}${rec.late_minutes ? t(" · متأخر {1} دقيقة", { p1: (rec.late_minutes) }) : ''}</span>`;
+    else statusEl.innerHTML = `<span class="pill amber"><span class="dot"></span>${t("لسه مسجلتش حضور النهارده")}</span>`;
+
+    if (!canAny(['attendance.check_in', 'attendance.check_out'])) {
+      $('#geoNote').textContent = t("مالكش صلاحية تسجيل حضور أو انصراف. كلّم الأدمن.");
+    }
+    inBtn.disabled = !today.can_check_in;
+    outBtn.disabled = !today.can_check_out;
+    inBtn.textContent = rec && rec.check_in ? t("مسجّل حضور {1}", { p1: (rec.check_in) }) : t("تسجيل الحضور");
+    outBtn.textContent = rec && rec.check_out ? t("مسجّل انصراف {1}", { p1: (rec.check_out) }) : t("تسجيل الانصراف");
+    inBtn.onclick = () => punch('in', inBtn);
+    outBtn.onclick = () => punch('out', outBtn);
+    await syncTracking();
   } catch (err) {
-    toast(err.message, 'error');
-  } finally {
-    delete btn.dataset.busy;
-    if (!saved) { btn.disabled = false; btn.textContent = original; }
-  }
-  if (saved) {
-    try { await loadToday(); refreshBadge(); } catch (e) { /* الشاشة هتتحدث في الريندر اللي بعدها */ }
+    // السيرفر ما ردّش: الزراير بتفضل شغالة بدل ما تتقفل، والمستخدم بيعرف إن فيه مشكلة
+    if (inBtn) { inBtn.disabled = !can('attendance.check_in'); inBtn.onclick = () => punch('in', inBtn); }
+    if (outBtn) { outBtn.disabled = !can('attendance.check_out'); outBtn.onclick = () => punch('out', outBtn); }
+    const note = $('#geoNote');
+    if (note) note.textContent = t("مش قادرين نجيب بيانات اليوم من السيرفر. جرّب التسجيل أو اعمل تحديث.");
+    throw err;
   }
 }
 

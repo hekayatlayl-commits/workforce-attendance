@@ -542,3 +542,18 @@ input, select, textarea { font-family: inherit; font-size: 15px; color: var(--te
 :root[data-theme="dark"] input[type="checkbox"] { accent-color: var(--green); }
 :root[data-theme="dark"] .sum-item.red { border-color: #4a2626; }
 :root[data-theme="dark"] .report-table .weekend-row { opacity: .4; }
+
+/* مؤشر تحميل واضح جوه الزرار نفسه — الزر بيفضل مقفول بس شكله باين إنه بيشتغل */
+.btn-busy { position: relative; opacity: 1 !important; }
+.btn-busy::after {
+  content: "";
+  width: 13px; height: 13px;
+  margin-inline-start: 8px;
+  border: 2px solid currentColor;
+  border-top-color: transparent;
+  border-radius: 50%;
+  display: inline-block;
+  vertical-align: -2px;
+  animation: btnspin .7s linear infinite;
+}
+@keyframes btnspin { to { transform: rotate(360deg); } }

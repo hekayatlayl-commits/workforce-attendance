@@ -360,19 +360,12 @@ function geoFrom(body) {
 }
 
 /** إشعار فوري لكل من عنده صلاحية عرض سجلات الجميع بأي تسجيل حضور أو انصراف */
-async function notifyPunch(user, kind, at, geo) {
-  const managers = await managerIds();
+// سجل التدقيق بيتكتب قبل ما نرد على المستخدم، أما تنبيهات المديرين فبتمشي في الخلفية
+// بعد الرد عشان زرار التسجيل ما يستناش حد.
+async function auditPunch(user, kind, at, geo) {
   const hm = t.timeHM(new Date(at));
   const place = geo ? `${geo.lat.toFixed(5)}, ${geo.lng.toFixed(5)}` : '—';
   const mapLink = geo ? `https://www.google.com/maps?q=${geo.lat},${geo.lng}` : null;
-  for (const m of managers) {
-    if (m === user.id) continue;
-    await notify(m,
-      kind === 'in' ? 'تسجيل حضور' : 'تسجيل انصراف',
-      `${user.name} سجّل ${kind === 'in' ? 'حضور' : 'انصراف'} الساعة ${hm} — الموقع: ${place}`,
-      kind === 'in' ? 'Check-in' : 'Check-out',
-      `${user.name} checked ${kind === 'in' ? 'in' : 'out'} at ${hm} — location: ${place}`);
-  }
   await audit.record({ user }, {
     action: kind === 'in' ? 'attendance.check_in' : 'attendance.check_out',
     targetType: 'user', targetId: user.id, targetName: user.name,
@@ -380,6 +373,17 @@ async function notifyPunch(user, kind, at, geo) {
     summaryEn: `Checked ${kind === 'in' ? 'in' : 'out'} at ${hm} — location: ${place}`,
     details: { lat: geo ? geo.lat : null, lng: geo ? geo.lng : null, accuracy: geo ? geo.accuracy : null, map: mapLink },
   });
+}
+
+async function notifyPunch(user, kind, at, geo) {
+  const managers = await managerIds();
+  const hm = t.timeHM(new Date(at));
+  const place = geo ? `${geo.lat.toFixed(5)}, ${geo.lng.toFixed(5)}` : '—';
+  await Promise.all(managers.filter((m) => m !== user.id).map((m) => notify(m,
+    kind === 'in' ? 'تسجيل حضور' : 'تسجيل انصراف',
+    `${user.name} سجّل ${kind === 'in' ? 'حضور' : 'انصراف'} الساعة ${hm} — الموقع: ${place}`,
+    kind === 'in' ? 'Check-in' : 'Check-out',
+    `${user.name} checked ${kind === 'in' ? 'in' : 'out'} at ${hm} — location: ${place}`)));
 }
 
 // ---------- ربط الجهاز ----------
@@ -404,7 +408,7 @@ function deviceLabel(ua, platform) {
 
 async function notifyManagers(titleAr, bodyAr, titleEn, bodyEn) {
   const managers = await managerIds();
-  for (const m of managers) await notify(m, titleAr, bodyAr, titleEn, bodyEn);
+  await Promise.all(managers.map((m) => notify(m, titleAr, bodyAr, titleEn, bodyEn)));
 }
 
 /**
@@ -479,12 +483,14 @@ app.post('/api/check-in', perms.requirePerm('attendance.check_in'), async (req, 
     await db.prepare(`INSERT INTO attendance (user_id, work_date, check_in_at, check_in_lat, check_in_lng, check_in_accuracy)
       VALUES (?,?,?,?,?,?)`).run(req.user.id, today, at, geo.lat, geo.lng, geo.accuracy);
   }
-  await notifyPunch(req.user, 'in', at, geo);
+  await auditPunch(req.user, 'in', at, geo);
   const late = t.lateMinutes(at, WORK_START);
-  if (late > 0) await notify(req.user.id,
+  const saved = recordView(await getRecord(req.user.id, today));
+  res.json({ record: saved, late_minutes: late });
+  notifyPunch(req.user, 'in', at, geo).catch(() => {});
+  if (late > 0) notify(req.user.id,
     'تسجيل حضور متأخر', `سجّلت حضور ${t.timeHM(new Date(at))}، يعني متأخر ${late} دقيقة عن ${WORK_START}.`,
-    'Late check-in', `You checked in at ${t.timeHM(new Date(at))}, which is ${late} minutes after ${WORK_START}.`);
-  res.json({ record: recordView(await getRecord(req.user.id, today)), late_minutes: late });
+    'Late check-in', `You checked in at ${t.timeHM(new Date(at))}, which is ${late} minutes after ${WORK_START}.`).catch(() => {});
 });
 
 app.post('/api/check-out', perms.requirePerm('attendance.check_out'), async (req, res) => {
@@ -499,8 +505,10 @@ app.post('/api/check-out', perms.requirePerm('attendance.check_out'), async (req
   const at = nowIso();
   await db.prepare(`UPDATE attendance SET check_out_at=?, check_out_lat=?, check_out_lng=?, check_out_accuracy=? WHERE id=?`)
     .run(at, geo.lat, geo.lng, geo.accuracy, existing.id);
-  await notifyPunch(req.user, 'out', at, geo);
-  res.json({ record: recordView(await getRecord(req.user.id, today)) });
+  await auditPunch(req.user, 'out', at, geo);
+  const savedOut = recordView(await getRecord(req.user.id, today));
+  res.json({ record: savedOut });
+  notifyPunch(req.user, 'out', at, geo).catch(() => {});
 });
 
 app.get('/api/history', perms.requirePerm('attendance.history_own'), async (req, res) => {
