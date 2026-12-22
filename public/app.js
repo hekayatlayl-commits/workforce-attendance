@@ -695,7 +695,7 @@ async function adminEmployees(body) {
             <div class="grow">
               <div class="t1">${esc(u.name)} ${onlineBadge(u.today_status === 'open')} ${u.active ? '' : t("<span class=\"pill red\"><span class=\"dot\"></span>موقوف</span>")}</div>
               <div class="t2">${esc(u.employee_code || '—')} · ${esc(u.job_title || '—')} · ${esc(u.username)}</div>
-              <div class="t2">⏰ ${u.schedule ? `${esc(u.schedule.start)} – ${esc(u.schedule.end)} · ${u.schedule.custom ? t("مواعيد خاصة") : t("المواعيد الافتراضية")}` : '—'}</div>
+              <div class="t2">${u.schedule ? `${t("المواعيد:")} ${esc(u.schedule.start)} – ${esc(u.schedule.end)} · ${u.schedule.custom ? t("مواعيد خاصة") : t("المواعيد الافتراضية")}` : '—'}</div>
             </div>
           </div>
           <div class="btn-row emp-actions">

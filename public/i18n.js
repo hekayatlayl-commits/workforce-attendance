@@ -148,6 +148,7 @@ const EN = {
  "أونلاين": "Online",
  "أوفلاين": "Offline",
  "المواعيد": "Schedule",
+ "المواعيد:": "Hours:",
  "مواعيد خاصة": "Custom hours",
  "المواعيد الافتراضية": "Default hours",
  "الحضور": "Start",
