@@ -65,6 +65,26 @@ function lateMinutes(checkInIso, workStart) {
   return Math.max(0, diff);
 }
 
+/** ساعة ١٢ ساعة بصيغة 6:11 PM (مستخدمة في كل مكان بيتعرض فيه وقت) */
+function time12(value) {
+  let h = null;
+  let mi = null;
+  if (value instanceof Date) {
+    const p = parts(value);
+    h = p.h; mi = p.mi;
+  } else if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(value)) {
+    const p = parts(new Date(value));
+    h = p.h; mi = p.mi;
+  } else if (typeof value === 'string' && /^\d{1,2}:\d{2}$/.test(value)) {
+    const [a, b] = value.split(':').map(Number);
+    h = a; mi = b;
+  }
+  if (h === null || Number.isNaN(h)) return String(value == null ? '' : value);
+  const suffix = h < 12 ? 'AM' : 'PM';
+  const hh = h % 12 === 0 ? 12 : h % 12;
+  return `${hh}:${pad(mi)} ${suffix}`;
+}
+
 /** هل التاريخ يوم عمل (الأحد - الخميس) */
 function isWorkDay(dateKey) {
   const [y, mo, d] = dateKey.split('-').map(Number);
@@ -94,5 +114,5 @@ function monthDays(month) {
 
 module.exports = {
   TZ, dayKey, timeHM, monthKey, localToIso, minutesBetween,
-  lateMinutes, isWorkDay, addDays, daysInMonth, monthDays, pad,
+  lateMinutes, isWorkDay, addDays, daysInMonth, monthDays, pad, time12,
 };

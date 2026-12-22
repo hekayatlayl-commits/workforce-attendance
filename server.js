@@ -179,8 +179,8 @@ function recordView(r) {
   return {
     id: r.id,
     work_date: r.work_date,
-    check_in: r.check_in_at ? t.timeHM(new Date(r.check_in_at)) : null,
-    check_out: r.check_out_at ? t.timeHM(new Date(r.check_out_at)) : null,
+    check_in: r.check_in_at ? t.time12(new Date(r.check_in_at)) : null,
+    check_out: r.check_out_at ? t.time12(new Date(r.check_out_at)) : null,
     net_hours: netMin === null ? null : round1(netMin / 60),
     late_minutes: r.check_in_at ? schedule.lateMinutes(r.user_id, r.check_in_at) : 0,
     early_leave_minutes: r.check_out_at ? schedule.earlyLeaveMinutes(r.user_id, r.check_out_at) : 0,
@@ -371,7 +371,7 @@ function geoFrom(body) {
 // سجل التدقيق بيتكتب قبل ما نرد على المستخدم، أما تنبيهات المديرين فبتمشي في الخلفية
 // بعد الرد عشان زرار التسجيل ما يستناش حد.
 async function auditPunch(user, kind, at, geo) {
-  const hm = t.timeHM(new Date(at));
+  const hm = t.time12(new Date(at));
   const place = geo ? `${geo.lat.toFixed(5)}, ${geo.lng.toFixed(5)}` : '—';
   const mapLink = geo ? `https://www.google.com/maps?q=${geo.lat},${geo.lng}` : null;
   await audit.record({ user }, {
@@ -385,7 +385,7 @@ async function auditPunch(user, kind, at, geo) {
 
 async function notifyPunch(user, kind, at, geo) {
   const managers = await managerIds();
-  const hm = t.timeHM(new Date(at));
+  const hm = t.time12(new Date(at));
   const place = geo ? `${geo.lat.toFixed(5)}, ${geo.lng.toFixed(5)}` : '—';
   await Promise.all(managers.filter((m) => m !== user.id).map((m) => notify(m,
     kind === 'in' ? 'تسجيل حضور' : 'تسجيل انصراف',
@@ -499,8 +499,8 @@ app.post('/api/check-in', perms.requirePerm('attendance.check_in'), async (req, 
   res.json({ record: saved, late_minutes: late });
   notifyPunch(req.user, 'in', at, geo).catch(() => {});
   if (late > 0) notify(req.user.id,
-    'تسجيل حضور متأخر', `سجّلت حضور ${t.timeHM(new Date(at))}، يعني متأخر ${late} دقيقة عن ${schedule.get(req.user.id).start}.`,
-    'Late check-in', `You checked in at ${t.timeHM(new Date(at))}, which is ${late} minutes after ${schedule.get(req.user.id).start}.`).catch(() => {});
+    'تسجيل حضور متأخر', `سجّلت حضور ${t.time12(new Date(at))}، يعني متأخر ${late} دقيقة عن ${t.time12(schedule.get(req.user.id).start)}.`,
+    'Late check-in', `You checked in at ${t.time12(new Date(at))}, which is ${late} minutes after ${t.time12(schedule.get(req.user.id).start)}.`).catch(() => {});
 });
 
 app.post('/api/check-out', perms.requirePerm('attendance.check_out'), async (req, res) => {
@@ -1311,7 +1311,7 @@ async function checkOfflineShifts() {
   if (!rows.length) return;
   const admins = await adminsWithLocationPerm();
   for (const r of rows) {
-    const when = r.last_ping_at ? `آخر قراءة كانت ${t.timeHM(new Date(r.last_ping_at))}` : 'مفيش أي قراءة موقع من ساعة الحضور';
+    const when = r.last_ping_at ? `آخر قراءة كانت ${t.time12(new Date(r.last_ping_at))}` : 'مفيش أي قراءة موقع من ساعة الحضور';
     for (const admin of admins) {
       await notify(admin.id,
         'انقطع الاتصال', `${r.name} لسه مسجّل حضور بس مفيش قراءات موقع من أكتر من ٥ دقايق — ${when}.`,
@@ -1370,8 +1370,8 @@ app.post('/api/location/ping', perms.requirePerm('attendance.location_track'), a
         WHERE up.permission_key IN ('admin.records.view_all', 'admin.location.manage') AND u.active = 1`).all();
       for (const admin of admins) {
         await notify(admin.id,
-          'خارج النطاق', `${req.user.name} خرج من نطاق العمل الساعة ${t.timeHM(new Date(at))}، بعيد عن المركز ${distance} متر (المسموح ${area.radius_m} متر).`,
-          'Outside the work area', `${req.user.name} left the work area at ${t.timeHM(new Date(at))}, ${distance} m from the centre (allowed ${area.radius_m} m).`, 'geofence');
+          'خارج النطاق', `${req.user.name} خرج من نطاق العمل الساعة ${t.time12(new Date(at))}، بعيد عن المركز ${distance} متر (المسموح ${area.radius_m} متر).`,
+          'Outside the work area', `${req.user.name} left the work area at ${t.time12(new Date(at))}, ${distance} m from the centre (allowed ${area.radius_m} m).`, 'geofence');
       }
       if ((await getSetting('alerts.audience')) === 'both') {
         await notify(req.user.id,
@@ -1407,7 +1407,7 @@ app.get('/api/admin/location', perms.requirePerm('admin.records.view_all'), asyn
       name: r.name,
       employee_code: r.employee_code,
       job_title: r.job_title,
-      check_in: t.timeHM(new Date(r.check_in_at)),
+      check_in: t.time12(new Date(r.check_in_at)),
       ping_count: Number(count.c),
       trial_mode: await perms.has(r.user_id, 'attendance.anywhere'),
       out_of_range: !!(r.geofence_out_since && (!last || last.in_range === 0)),
@@ -1658,7 +1658,7 @@ app.get('/api/admin/path', perms.requirePerm('admin.records.view_all'), async (r
     zones,
     points: rows.map((r) => ({
       lat: Number(r.lat), lng: Number(r.lng), at: r.recorded_at,
-      time: t.timeHM(new Date(r.recorded_at)),
+      time: t.time12(new Date(r.recorded_at)),
       distance_m: r.distance_m == null ? null : Number(r.distance_m),
       in_range: r.in_range === null ? null : !!r.in_range,
     })),
@@ -1804,8 +1804,8 @@ async function buildDay(date) {
       key: `corr:${c.id}`, type: 'correction', user_id: c.user_id, user_name: c.name,
       status_label: c.status === 'approved' ? 'present' : c.status === 'rejected' ? 'absent' : 'pending',
       snapshot: `${c.work_date}|${c.check_in_time || ''}|${c.check_out_time || ''}|${c.status}`,
-      detail_ar: `طلب تصحيح ${c.work_date}: ${c.check_in_time || '—'} / ${c.check_out_time || '—'} — ${c.reason || ''}`,
-      detail_en: `Correction request ${c.work_date}: ${c.check_in_time || '—'} / ${c.check_out_time || '—'} — ${c.reason || ''}`,
+      detail_ar: `طلب تصحيح ${c.work_date}: ${c.check_in_time ? t.time12(c.check_in_time) : '—'} / ${c.check_out_time ? t.time12(c.check_out_time) : '—'} — ${c.reason || ''}`,
+      detail_en: `Correction request ${c.work_date}: ${c.check_in_time ? t.time12(c.check_in_time) : '—'} / ${c.check_out_time ? t.time12(c.check_out_time) : '—'} — ${c.reason || ''}`,
       raw_status: c.status,
     });
   }

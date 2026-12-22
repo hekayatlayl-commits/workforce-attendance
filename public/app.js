@@ -99,6 +99,18 @@ function onlineBadge(online) {
     : `<span class="pill grey"><span class="dot"></span>${t("أوفلاين")}</span>`;
 }
 
+// أي وقت بيتعرض للمستخدم بصيغة ١٢ ساعة: 18:11 → 6:11 PM
+function fmt12(value) {
+  if (!value) return '—';
+  const s = String(value).trim();
+  const m = /^(\d{1,2}):(\d{2})$/.exec(s);
+  if (!m) return s;
+  const h = Number(m[1]);
+  const suffix = h < 12 ? 'AM' : 'PM';
+  const hh = h % 12 === 0 ? 12 : h % 12;
+  return `${hh}:${m[2]} ${suffix}`;
+}
+
 function can(key) {
   return !!(state.me && state.me.permissions && state.me.permissions.includes(key));
 }
@@ -207,7 +219,7 @@ async function loadToday() {
       : '';
     const schedNote = $('#schedNote');
     if (schedNote && today.work_start) {
-      schedNote.textContent = t("مواعيدك: من {1} لـ {2}", { p1: today.work_start, p2: today.work_end || '—' });
+      schedNote.textContent = t("مواعيدك: من {1} لـ {2}", { p1: fmt12(today.work_start), p2: fmt12(today.work_end) });
     }
     await syncTracking();
   } catch (err) {
@@ -700,7 +712,7 @@ async function adminEmployees(body) {
             <div class="grow">
               <div class="t1">${esc(u.name)} ${onlineBadge(u.today_status === 'open')} ${u.trial_mode ? `<span class="pill amber"><span class="dot"></span>${t("وضع التجربة")}</span>` : ''} ${u.active ? '' : t("<span class=\"pill red\"><span class=\"dot\"></span>موقوف</span>")}</div>
               <div class="t2">${esc(u.employee_code || '—')} · ${esc(u.job_title || '—')} · ${esc(u.username)}</div>
-              <div class="t2">${u.schedule ? `${t("المواعيد:")} ${esc(u.schedule.start)} – ${esc(u.schedule.end)} · ${u.schedule.custom ? t("مواعيد خاصة") : t("المواعيد الافتراضية")}` : '—'}</div>
+              <div class="t2">${u.schedule ? `${t("المواعيد:")} ${esc(fmt12(u.schedule.start))} – ${esc(fmt12(u.schedule.end))} · ${u.schedule.custom ? t("مواعيد خاصة") : t("المواعيد الافتراضية")}` : '—'}</div>
             </div>
           </div>
           <div class="btn-row emp-actions">
@@ -1161,7 +1173,7 @@ async function adminLocation(body) {
         box.dataset.open = '1';
         if (!trail.pings.length) { box.innerHTML = t("<div class=\"empty\">مفيش قراءات لسه.</div>"); return; }
         const items = trail.pings.slice(-60).map((p) => `<div style="display:flex;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid var(--line)">
-          <span style="font-size:12px">${new Date(p.recorded_at).toLocaleTimeString('en-GB', { timeZone: TZ, hour12: false })}</span>
+          <span style="font-size:12px">${new Date(p.recorded_at).toLocaleTimeString('en-US', { timeZone: TZ, hour12: true })}</span>
           <span style="font-size:12px">${p.distance_m == null ? '—' : t("{1} م", { p1: (p.distance_m) })}${p.in_range === 0 ? t(" · خارج") : ''}</span>
           <a href="${p.map_url}" target="_blank" rel="noopener" style="font-size:12px">${t("خريطة")}</a>
         </div>`).join('');
@@ -1993,7 +2005,7 @@ function startClock() {
   const dateEl = $('#clockDate');
   const tick = () => {
     const now = new Date();
-    timeEl.textContent = now.toLocaleTimeString('en-GB', { timeZone: TZ, hour12: false });
+    timeEl.textContent = now.toLocaleTimeString('en-US', { timeZone: TZ, hour12: true });
     dateEl.textContent = new Intl.DateTimeFormat(locale(), {
       weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: TZ,
     }).format(now);
