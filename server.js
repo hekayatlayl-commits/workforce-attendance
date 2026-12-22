@@ -1778,7 +1778,11 @@ async function buildDay(date) {
   }
   items.sort((a, b) => String(a.user_name).localeCompare(String(b.user_name), 'ar'));
   const pending = items.filter((i) => !i.decision || i.changed).length;
-  return { date, items, counts: { total: items.length, pending, approved: items.filter((i) => i.decision === 'approved' && !i.changed).length, rejected: items.filter((i) => i.decision === 'rejected' && !i.changed).length } };
+  // مين حاضر دلوقتي: مسجّل حضور ولسه ما سجّلش انصراف في نفس اليوم
+  const onlineIds = date === t.dayKey()
+    ? items.filter((i) => i.type === 'check_in').map((i) => i.user_id).filter((uid) => !items.some((x) => x.user_id === uid && x.type === 'check_out'))
+    : [];
+  return { date, online_ids: onlineIds, items, counts: { total: items.length, pending, approved: items.filter((i) => i.decision === 'approved' && !i.changed).length, rejected: items.filter((i) => i.decision === 'rejected' && !i.changed).length } };
 }
 
 app.get('/api/admin/day', perms.requirePerm('admin.day.review'), async (req, res) => {

@@ -92,6 +92,13 @@ const ICONS = {
   settings: '<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
 };
 
+// بادج الحضور الحالي: أونلاين للي مسجّل حضور ولسه ما سجّلش انصراف
+function onlineBadge(online) {
+  return online
+    ? `<span class="pill online"><span class="dot"></span>${t("أونلاين")}</span>`
+    : `<span class="pill grey"><span class="dot"></span>${t("أوفلاين")}</span>`;
+}
+
 function can(key) {
   return !!(state.me && state.me.permissions && state.me.permissions.includes(key));
 }
@@ -180,7 +187,7 @@ async function loadToday() {
     const statusEl = $('#clockStatus');
     if (today.on_leave && !rec) statusEl.innerHTML = `<span class="pill blue"><span class="dot"></span>${t("في إجازة معتمدة النهارده")}</span>`;
     else if (rec && rec.check_out) statusEl.innerHTML = `<span class="pill grey"><span class="dot"></span>${t("تم تسجيل الانصراف ")}${rec.check_out}</span>`;
-    else if (rec && rec.check_in) statusEl.innerHTML = `<span class="pill"><span class="dot"></span>${t("حاضر من ")}${rec.check_in}${rec.late_minutes ? t(" · متأخر {1} دقيقة", { p1: (rec.late_minutes) }) : ''}</span>`;
+    else if (rec && rec.check_in) statusEl.innerHTML = `<span class="pill online"><span class="dot"></span>${t("أونلاين")} · ${t("حاضر من ")}${rec.check_in}${rec.late_minutes ? t(" · متأخر {1} دقيقة", { p1: (rec.late_minutes) }) : ''}</span>`;
     else statusEl.innerHTML = `<span class="pill amber"><span class="dot"></span>${t("لسه مسجلتش حضور النهارده")}</span>`;
 
     if (!canAny(['attendance.check_in', 'attendance.check_out'])) {
@@ -659,7 +666,7 @@ async function adminEmployees(body) {
           <div class="emp-top">
             <div class="avatar">${esc(u.name.trim().charAt(0))}</div>
             <div class="grow">
-              <div class="t1">${esc(u.name)} ${u.active ? '' : t("<span class=\"pill red\"><span class=\"dot\"></span>موقوف</span>")}</div>
+              <div class="t1">${esc(u.name)} ${onlineBadge(u.today_status === 'open')} ${u.active ? '' : t("<span class=\"pill red\"><span class=\"dot\"></span>موقوف</span>")}</div>
               <div class="t2">${esc(u.employee_code || '—')} · ${esc(u.job_title || '—')} · ${esc(u.username)}</div>
             </div>
           </div>
@@ -812,7 +819,7 @@ async function loadAdminRecords() {
     ${summaryHtml(data.summary)}
     <div style="height:12px"></div>
     ${data.rows.length ? `<table class="table">
-      <thead><tr><th>${t("اليوم")}</th><th>${t("حضور")}</th><th>${t("انصراف")}</th><th>${t("صافي")}</th><th>${t("إضافي")}</th></tr></thead>
+      <thead><tr><th>${t("اليوم")}</th><th>${t("حضور")}</th><th>${t("انصراف")}</th><th>${t("صافي")}</th><th>${t("الحالة")}</th><th>${t("إضافي")}</th></tr></thead>
       <tbody>
         ${data.rows.map((r) => `
           <tr>
@@ -820,6 +827,7 @@ async function loadAdminRecords() {
             <td>${r.check_in || '—'}</td>
             <td>${r.check_out || '—'}</td>
             <td>${fmtHours(r.net_hours)}</td>
+            <td>${r.work_date === dayKeyToday() && r.check_in ? onlineBadge(!r.check_out) : '—'}</td>
             <td>${r.overtime_minutes > 0
               ? `<button class="btn btn-sm ${r.overtime_approved ? 'btn-primary' : 'btn-ghost'}" data-ot="${r.id}" data-approved="${r.overtime_approved ? 1 : 0}">${r.overtime_approved ? t("معتمد") : t("اعتماد")}</button>`
               : '—'}</td>
@@ -1051,7 +1059,7 @@ async function adminLocation(body) {
     return `<div class="card" style="box-shadow:none;border:1px solid var(--line);margin:0 0 10px;padding:12px 14px">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
         <div>
-          <div style="font-weight:800;font-size:14px">${esc(r.name)}</div>
+          <div style="font-weight:800;font-size:14px">${esc(r.name)} ${onlineBadge(!r.offline)}</div>
           <div class="sub" style="font-size:11.5px">${esc(r.employee_code || '')} ·${t(" حضور ")}${esc(r.check_in)}</div>
         </div>
         ${status}
@@ -1666,7 +1674,7 @@ async function adminDay(body) {
     return `
       <div class="req-card">
         <div class="head">
-          <span class="who">${esc(it.user_name)}</span>
+          <span class="who">${esc(it.user_name)} ${(data.online_ids || []).includes(it.user_id) ? onlineBadge(true) : ''}</span>
           <span class="pill ${meta[1]}"><span class="dot"></span>${t(meta[0])}</span>
         </div>
         <div class="meta">${esc(I18N.getLang() === 'en' ? it.detail_en : it.detail_ar)}</div>

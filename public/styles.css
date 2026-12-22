@@ -557,3 +557,12 @@ input, select, textarea { font-family: inherit; font-size: 15px; color: var(--te
   animation: btnspin .7s linear infinite;
 }
 @keyframes btnspin { to { transform: rotate(360deg); } }
+
+/* بادج أونلاين: نقطة بتنبض عشان الحاضر يبان من نظرة */
+.pill.online { background: #e7f8ef; color: #0b7a4b; }
+.pill.online .dot { background: #12b76a; animation: onlinepulse 1.8s ease-in-out infinite; }
+[data-theme="dark"] .pill.online { background: rgba(18, 183, 106, .16); color: #6ee7b0; }
+@keyframes onlinepulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(18, 183, 106, .45); }
+  50% { box-shadow: 0 0 0 5px rgba(18, 183, 106, 0); }
+}

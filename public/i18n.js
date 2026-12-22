@@ -145,6 +145,8 @@ const EN = {
  "بنجيب اللوكيشن…": "Getting your location…",
  "بنحفظ…": "Saving…",
  "بنأكد التسجيل…": "Confirming…",
+ "أونلاين": "Online",
+ "أوفلاين": "Offline",
  "السيرفر ما ردّش في الوقت المناسب. جرّب تاني.": "The server didn't respond in time. Try again.",
  "مفيش اتصال بالسيرفر. اتأكد من النت وجرّب تاني.": "No connection to the server. Check your network and try again.",
  "مش قادرين نجيب بيانات اليوم من السيرفر. جرّب التسجيل أو اعمل تحديث.": "Couldn't load today's data from the server. Try to punch, or refresh.",
