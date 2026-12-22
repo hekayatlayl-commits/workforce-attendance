@@ -117,6 +117,18 @@ CREATE INDEX IF NOT EXISTS idx_correction_user ON correction_requests (user_id, 
 CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications (user_id, read_at);
 CREATE INDEX IF NOT EXISTS idx_user_permissions_user ON user_permissions (user_id);
 
+CREATE TABLE IF NOT EXISTS chat_messages (
+  id            SERIAL PRIMARY KEY,
+  thread_user   INTEGER NOT NULL,
+  from_id       INTEGER,
+  from_name     TEXT NOT NULL,
+  from_admin    INTEGER NOT NULL DEFAULT 0,
+  body          TEXT NOT NULL,
+  created_at    TEXT NOT NULL,
+  read_by_user  INTEGER NOT NULL DEFAULT 0,
+  read_by_admin INTEGER NOT NULL DEFAULT 0
+);
+
 CREATE TABLE IF NOT EXISTS notes (
   id         SERIAL PRIMARY KEY,
   from_id    INTEGER,
@@ -217,7 +229,7 @@ ALTER TABLE permissions ADD COLUMN IF NOT EXISTS label_en TEXT;
 ALTER TABLE permissions ADD COLUMN IF NOT EXISTS description_en TEXT;
 `;
 
-const ID_TABLES = ['users', 'attendance', 'leave_requests', 'correction_requests', 'notifications', 'devices', 'work_zones', 'notes'];
+const ID_TABLES = ['users', 'attendance', 'leave_requests', 'correction_requests', 'notifications', 'devices', 'work_zones', 'notes', 'chat_messages'];
 
 /** تحويل علامات الاستفهام ? لصيغة Postgres ($1, $2 ...) */
 function positional(sql) {

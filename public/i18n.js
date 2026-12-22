@@ -3,6 +3,14 @@
    المفتاح في القاموس هو النص العربي، والقيمة هي الترجمة الإنجليزية. */
 /* قاموس الترجمة: المفتاح هو النص العربي، والقيمة هي الترجمة الإنجليزية */
 const EN = {
+ "محادثة الإدارة": "Chat with HR",
+ "اكتب رسالتك…": "Write your message…",
+ "مفيش رسائل — اكتب أول رسالة للإدارة.": "No messages yet — write the first one to HR.",
+ "المحادثات": "Conversations",
+ "مفيش محادثات لسه.": "No conversations yet.",
+ "مفيش رسائل في المحادثة دي.": "No messages in this conversation.",
+ "اكتب ردك…": "Write your reply…",
+ "رد": "Reply",
  "ملاحظات وإعلانات الإدارة": "Notes and announcements",
  "إعلان للجميع": "Everyone",
  "ملاحظة خاصة": "Private note",

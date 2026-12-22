@@ -66,6 +66,7 @@ async function backfillPermissions() {
     ['admin.branches.manage', 'admin.location.manage'],
     ['admin.day.review', 'admin.records.view_all'],
     ['admin.devices.manage', 'admin.employees.manage'],
+    ['admin.chat.manage', 'admin.employees.manage'],
   ];
   for (const [newKey, parentKey] of pairs) {
     await db.prepare(`INSERT INTO user_permissions (user_id, permission_key, granted_by, granted_at)
@@ -1434,6 +1435,62 @@ app.delete('/api/admin/work-areas/:userId', perms.requirePerm('admin.location.ma
     details: { scope: 'user', cleared: true },
   });
   res.json({ ok: true });
+});
+
+// ---------- المحادثة بين الموظف والإدارة ----------
+app.get('/api/chat', perms.requirePerm('chat.send'), async (req, res) => {
+  const rows = await db.prepare('SELECT * FROM chat_messages WHERE thread_user = ? ORDER BY created_at LIMIT 200').all(req.user.id);
+  await db.prepare('UPDATE chat_messages SET read_by_user = 1 WHERE thread_user = ? AND read_by_user = 0').run(req.user.id);
+  res.json({ messages: rows.map((m) => ({ id: m.id, from: m.from_name, admin: !!m.from_admin, body: m.body, at: m.created_at })) });
+});
+
+app.post('/api/chat', perms.requirePerm('chat.send'), async (req, res) => {
+  const body = String(req.body?.body || '').trim().slice(0, 2000);
+  if (body.length < 1) return res.status(400).json({ error: 'اكتب رسالتك.' });
+  const info = await db.prepare(`INSERT INTO chat_messages (thread_user, from_id, from_name, from_admin, body, created_at)
+    VALUES (?,?,?,?,?,?)`).run(req.user.id, req.user.id, req.user.name, 0, body, nowIso());
+  const admins = await db.prepare(`SELECT DISTINCT up.user_id FROM user_permissions up JOIN users u ON u.id = up.user_id
+    WHERE up.permission_key = 'admin.chat.manage' AND u.active = 1`).all();
+  for (const a of admins) {
+    await notify(a.user_id, 'رسالة جديدة من موظف', `${req.user.name}: ${body.slice(0, 120)}`, 'New message from an employee', `${req.user.name}: ${body.slice(0, 120)}`);
+  }
+  res.status(201).json({ ok: true, id: Number(info.lastInsertRowid) });
+});
+
+app.get('/api/admin/chat/threads', perms.requirePerm('admin.chat.manage'), async (req, res) => {
+  const rows = await db.prepare(`SELECT c.thread_user, u.name, MAX(c.created_at) AS last_at,
+      COUNT(*) FILTER (WHERE c.read_by_admin = 0 AND c.from_admin = 0) AS unread,
+      (SELECT body FROM chat_messages x WHERE x.thread_user = c.thread_user ORDER BY x.created_at DESC LIMIT 1) AS last_body
+    FROM chat_messages c JOIN users u ON u.id = c.thread_user
+    GROUP BY c.thread_user, u.name ORDER BY last_at DESC`).all();
+  res.json({ threads: rows.map((r) => ({ user_id: r.thread_user, name: r.name, last_at: r.last_at, last_body: r.last_body, unread: Number(r.unread) })) });
+});
+
+app.get('/api/admin/chat/:userId', perms.requirePerm('admin.chat.manage'), async (req, res) => {
+  const userId = Number(req.params.userId);
+  const user = await db.prepare('SELECT id, name FROM users WHERE id = ?').get(userId);
+  if (!user) return res.status(404).json({ error: 'الحساب مش موجود.' });
+  const rows = await db.prepare('SELECT * FROM chat_messages WHERE thread_user = ? ORDER BY created_at LIMIT 300').all(userId);
+  await db.prepare('UPDATE chat_messages SET read_by_admin = 1 WHERE thread_user = ? AND read_by_admin = 0').run(userId);
+  res.json({ user, messages: rows.map((m) => ({ id: m.id, from: m.from_name, admin: !!m.from_admin, body: m.body, at: m.created_at })) });
+});
+
+app.post('/api/admin/chat/:userId', perms.requirePerm('admin.chat.manage'), async (req, res) => {
+  const userId = Number(req.params.userId);
+  const user = await db.prepare('SELECT id, name FROM users WHERE id = ?').get(userId);
+  if (!user) return res.status(404).json({ error: 'الحساب مش موجود.' });
+  const body = String(req.body?.body || '').trim().slice(0, 2000);
+  if (body.length < 1) return res.status(400).json({ error: 'اكتب رسالتك.' });
+  const info = await db.prepare(`INSERT INTO chat_messages (thread_user, from_id, from_name, from_admin, body, created_at, read_by_admin)
+    VALUES (?,?,?,?,?,?,1)`).run(userId, req.user.id, req.user.name, 1, body, nowIso());
+  await notify(userId, 'رد من الإدارة', body.slice(0, 160), 'Reply from HR', body.slice(0, 160));
+  await audit.record(req, {
+    action: 'chat.reply', targetType: 'user', targetId: userId, targetName: user.name,
+    summaryAr: `رد على محادثة «${user.name}»: ${body.slice(0, 80)}`,
+    summaryEn: `Replied to "${user.name}": ${body.slice(0, 80)}`,
+    details: { message_id: Number(info.lastInsertRowid) },
+  });
+  res.status(201).json({ ok: true, id: Number(info.lastInsertRowid) });
 });
 
 // ---------- ملاحظات الإدارة وإعلانات عامة ----------

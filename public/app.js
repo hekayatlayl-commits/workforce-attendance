@@ -358,8 +358,39 @@ async function loadLeave() {
 }
 
 function viewNotifications() {
-  return `<div class="card"><div class="card-title"><h2>${t("ملاحظات وإعلانات الإدارة")}</h2></div><div id="notesList"><div class="empty">${t("جاري التحميل…")}</div></div></div>
+  return `${can('chat.send') ? `<div class="card"><div class="card-title"><h2>${t("محادثة الإدارة")}</h2></div><div id="chatBox" class="chat-box"><div class="empty">${t("جاري التحميل…")}</div></div>
+    <form id="chatForm" class="chat-form"><input name="body" placeholder="${t("اكتب رسالتك…")}" maxlength="2000" required /><button class="btn btn-primary btn-sm" type="submit">${t("إرسال")}</button></form></div>` : ''}
+    <div class="card"><div class="card-title"><h2>${t("ملاحظات وإعلانات الإدارة")}</h2></div><div id="notesList"><div class="empty">${t("جاري التحميل…")}</div></div></div>
     <div class="card"><div class="card-title"><h2>${t("الإشعارات")}</h2></div><div id="notifList"><div class="empty">${t("جاري التحميل…")}</div></div></div>`;
+}
+
+async function loadChat() {
+  const box = $('#chatBox');
+  if (!box || !can('chat.send')) return;
+  try {
+    const data = await api('/api/chat');
+    box.innerHTML = data.messages.length ? data.messages.map((m) => `
+      <div class="chat-msg ${m.admin ? 'them' : 'me'}">
+        <div class="chat-body">${esc(m.body)}</div>
+        <div class="chat-meta">${esc(m.from)} · ${shortWhen(m.at)}</div>
+      </div>`).join('') : `<div class="empty">${t("مفيش رسائل — اكتب أول رسالة للإدارة.")}</div>`;
+    box.scrollTop = box.scrollHeight;
+  } catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+  const form = $('#chatForm');
+  if (form && !form.dataset.bound) {
+    form.dataset.bound = '1';
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      const input = form.elements.body;
+      const body = input.value.trim();
+      if (!body) return;
+      try {
+        await api('/api/chat', { method: 'POST', body: { body } });
+        input.value = '';
+        loadChat();
+      } catch (err) { toast(err.message, 'error'); }
+    };
+  }
 }
 
 async function loadNotes() {
@@ -385,6 +416,7 @@ async function loadNotes() {
 }
 
 async function loadNotifications() {
+  await loadChat();
   await loadNotes();
   const data = await api('/api/notifications');
   $('#notifList').innerHTML = data.rows.length ? data.rows.map((n) => `
@@ -482,6 +514,7 @@ function adminTabList() {
   if (can('admin.requests.review')) tabs.push(['requests', t("الطلبات")]);
   if (canAny(['admin.records.view_all', 'admin.overtime.approve'])) tabs.push(['records', t("السجلات")]);
   if (canAny(['admin.records.view_all', 'admin.location.manage'])) tabs.push(['location', t("الموقع")]);
+  if (can('admin.chat.manage')) tabs.push(['chat', t("المحادثات")]);
   if (canAny(['admin.employees.manage', 'admin.day.review'])) tabs.push(['notes', t("ملاحظات")]);
   if (can('admin.day.review')) tabs.push(['day', t("اليوم")]);
   if (can('admin.reports.view')) tabs.push(['reports', t("التقارير")]);
@@ -516,6 +549,7 @@ async function loadAdmin() {
   const body = $('#adminBody');
   if (state.adminTab === 'employees') return adminEmployees(body);
   if (state.adminTab === 'requests') return adminRequests(body);
+  if (state.adminTab === 'chat') return adminChat(body);
   if (state.adminTab === 'notes') return adminNotes(body);
   if (state.adminTab === 'day') return adminDay(body);
   if (state.adminTab === 'reports') return adminReport(body);
@@ -1443,6 +1477,61 @@ function deviceBlock(user, all) {
     </div>`;
 }
 
+
+
+/* ---------------- محادثات الموظفين ---------------- */
+async function adminChat(body) {
+  const threads = await api('/api/admin/chat/threads').catch((err) => ({ error: err.message }));
+  if (threads.error) { body.innerHTML = `<div class="empty">${esc(threads.error)}</div>`; return; }
+  if (!body.isConnected) return;
+  const openId = state.chatUser || (threads.threads[0] && threads.threads[0].user_id) || null;
+  state.chatUser = openId;
+  let msgs = [];
+  if (openId) {
+    const data = await api(`/api/admin/chat/${openId}`).catch(() => ({ messages: [] }));
+    msgs = data.messages || [];
+  }
+  body.innerHTML = `
+    <div class="section-label">${t("المحادثات")}</div>
+    <div class="chat-threads">
+      ${threads.threads.map((t2) => `
+        <button class="chat-thread ${t2.user_id === openId ? 'active' : ''}" data-thread="${t2.user_id}">
+          <span class="grow"><b>${esc(t2.name)}</b><span class="t2">${esc((t2.last_body || '').slice(0, 40))}</span></span>
+          ${t2.unread ? `<span class="pill red"><span class="dot"></span>${t2.unread}</span>` : ''}
+        </button>`).join('') || `<div class="empty">${t("مفيش محادثات لسه.")}</div>`}
+    </div>
+    ${openId ? `
+      <div class="chat-box" id="adminChatBox">
+        ${msgs.length ? msgs.map((m) => `
+          <div class="chat-msg ${m.admin ? 'me' : 'them'}">
+            <div class="chat-body">${esc(m.body)}</div>
+            <div class="chat-meta">${esc(m.from)} · ${shortWhen(m.at)}</div>
+          </div>`).join('') : `<div class="empty">${t("مفيش رسائل في المحادثة دي.")}</div>`}
+      </div>
+      <form id="adminChatForm" class="chat-form">
+        <input name="body" placeholder="${t("اكتب ردك…")}" maxlength="2000" required />
+        <button class="btn btn-primary btn-sm" type="submit">${t("رد")}</button>
+      </form>` : ''}`;
+
+  body.querySelectorAll('[data-thread]').forEach((b) => {
+    b.onclick = () => { state.chatUser = Number(b.dataset.thread); render(); };
+  });
+  const form = $('#adminChatForm');
+  if (form) {
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      const input = form.elements.body;
+      if (!input.value.trim()) return;
+      try {
+        await api(`/api/admin/chat/${openId}`, { method: 'POST', body: { body: input.value } });
+        input.value = '';
+        adminChat(body);
+      } catch (err) { toast(err.message, 'error'); }
+    };
+  }
+  const box = $('#adminChatBox');
+  if (box) box.scrollTop = box.scrollHeight;
+}
 
 /* ---------------- ملاحظات وإعلانات ---------------- */
 async function adminNotes(body) {
