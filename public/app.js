@@ -108,7 +108,7 @@ function fmt12(value) {
   const h = Number(m[1]);
   const suffix = h < 12 ? 'AM' : 'PM';
   const hh = h % 12 === 0 ? 12 : h % 12;
-  return `${hh}:${m[2]} ${suffix}`;
+  return `\u2066${hh}:${m[2]} ${suffix}\u2069`;
 }
 
 function can(key) {

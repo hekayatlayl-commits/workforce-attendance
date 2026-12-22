@@ -82,7 +82,8 @@ function time12(value) {
   if (h === null || Number.isNaN(h)) return String(value == null ? '' : value);
   const suffix = h < 12 ? 'AM' : 'PM';
   const hh = h % 12 === 0 ? 12 : h % 12;
-  return `${hh}:${pad(mi)} ${suffix}`;
+  // بنحوط الوقت بعلامات عزل LTR عشان في واجهة عربية RTL يفضل مقروء «3:16 PM» مش «PM 3:16»
+  return `\u2066${hh}:${pad(mi)} ${suffix}\u2069`;
 }
 
 /** هل التاريخ يوم عمل (الأحد - الخميس) */
