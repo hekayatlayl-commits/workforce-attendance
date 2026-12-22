@@ -149,6 +149,8 @@ const EN = {
  "أوفلاين": "Offline",
  "المواعيد": "Schedule",
  "المواعيد:": "Hours:",
+ "وضع التجربة": "Trial mode",
+ "تقدر تسجّل من أي مكان، واللوكيشن بيتابع حتى بره نطاق العمل.": "You can check in from anywhere, and the location keeps tracking outside the work area.",
  "مواعيد العمل الافتراضية": "Default working hours",
  "دي المواعيد اللي بتطبق على أي حساب مش متحدد له مواعيد خاصة من شاشة الموظفين.": "These apply to every account that doesn't have custom hours set from the employees screen.",
  "حفظ المواعيد الافتراضية": "Save default hours",

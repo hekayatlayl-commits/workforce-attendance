@@ -347,6 +347,7 @@ app.get('/api/today', requireAuth, async (req, res) => {
   res.json({
     today,
     server_time: nowIso(),
+    trial_mode: await perms.has(req.user.id, 'attendance.anywhere'),
     work_start: schedule.get(req.user.id).start,
     work_end: schedule.get(req.user.id).end,
     work_days: schedule.get(req.user.id).days,
@@ -472,7 +473,9 @@ app.post('/api/check-in', perms.requirePerm('attendance.check_in'), async (req, 
   if (!dev.ok) return res.status(dev.status).json({ error: dev.error, code: dev.code });
   const geo = geoFrom(req.body);
   if (!geo) return res.status(400).json({ error: 'لازم نعرف مكانك وقت التسجيل. فعّل اللوكيشن واسمح للمتصفح.' });
-  const zone = await zoneCheck(geo.lat, geo.lng);
+  // وضع التجربة: الحساب ده بيتخطى فحص النطاق (مؤقت، وبيتسجل في التدقيق)
+  const anywhere = await perms.has(req.user.id, 'attendance.anywhere');
+  const zone = anywhere ? { configured: false, inside: true, distance: 0, nearest: null } : await zoneCheck(geo.lat, geo.lng);
   if (zone.configured && !zone.inside) {
     return res.status(403).json({
       code: 'outside_zone',
@@ -616,6 +619,7 @@ app.get('/api/admin/employees', perms.requireAnyPerm(['admin.employees.manage', 
         ...(await publicUser(u)),
         created_at: u.created_at,
         today_status: rec && rec.check_in_at ? (rec.check_out_at ? 'present' : 'open') : 'absent',
+        trial_mode: await perms.has(u.id, 'attendance.anywhere'),
         schedule: schedule.get(u.id),
         month_summary: await monthSummary(u.id, t.monthKey()),
       };
@@ -1340,6 +1344,7 @@ app.post('/api/location/ping', perms.requirePerm('attendance.location_track'), a
   if (!rec || !rec.check_in_at) return res.status(409).json({ error: 'مش مسجّل حضور النهاردة، التتبّع مش شغال.' });
   if (rec.check_out_at) return res.status(409).json({ error: 'انت مسجّل انصراف، التتبّع وقف.' });
 
+  const trialMode = await perms.has(req.user.id, 'attendance.anywhere');
   const area = await areaFor(req.user.id);
   let distance = null;
   let inRange = null;
@@ -1355,7 +1360,7 @@ app.post('/api/location/ping', perms.requirePerm('attendance.location_track'), a
   await db.prepare('UPDATE attendance SET last_ping_at = ?, offline_alerted_at = NULL WHERE id = ?').run(at, rec.id);
 
   let alerted = false;
-  if (inRange === false) {
+  if (inRange === false && !trialMode) {
     const outSince = rec.geofence_out_since || at;
     const outCount = Number(rec.geofence_out_count || 0) + 1;
     await db.prepare('UPDATE attendance SET geofence_out_since = ?, geofence_out_count = ? WHERE id = ?').run(outSince, outCount, rec.id);
@@ -1404,6 +1409,7 @@ app.get('/api/admin/location', perms.requirePerm('admin.records.view_all'), asyn
       job_title: r.job_title,
       check_in: t.timeHM(new Date(r.check_in_at)),
       ping_count: Number(count.c),
+      trial_mode: await perms.has(r.user_id, 'attendance.anywhere'),
       out_of_range: !!(r.geofence_out_since && (!last || last.in_range === 0)),
       offline: last ? (Date.now() - new Date(last.recorded_at).getTime()) / 1000 > STALE_PING_SECONDS : true,
       stale_seconds: last ? Math.round((Date.now() - new Date(last.recorded_at).getTime()) / 1000) : null,

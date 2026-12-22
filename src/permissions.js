@@ -20,6 +20,7 @@ const CATALOG = [
   { key: 'admin.reports.view', label: 'عرض التقارير الشهرية', label_en: 'View monthly reports', scope: 'admin', description: 'يشوف كشوف الحضور الشهرية ويصدّرها Excel وPDF.', description_en: 'Views monthly attendance reports and exports them to Excel and PDF.' },
   { key: 'admin.audit.view', label: 'عرض سجل التدقيق', label_en: 'View audit log', scope: 'admin', description: 'يشوف سجل كل التغييرات الإدارية.', description_en: 'Views the log of every admin change.' },
   { key: 'admin.settings.manage', label: 'إدارة إعدادات الحضور', label_en: 'Manage attendance settings', scope: 'admin', description: 'يحدد مواعيد العمل وسماحية التأخير وقواعد الخصم والتنبيهات.', description_en: 'Sets work times, lateness grace, deduction rules and alerts.' },
+  { key: 'attendance.anywhere', label: 'وضع التجربة: تسجيل من أي مكان + متابعة اللوكيشن', label_en: 'Trial mode: punch from anywhere + follow the location', scope: 'employee', trial: true, description: 'يتخطى فحص نطاق العمل ويتابع اللوكيشن حتى بره الشغل. للتفعيل المؤقت وقت التجربة بس، وكل تفعيل أو إلغاء بيتسجل في سجل التدقيق.', description_en: 'Skips the work-area check and keeps tracking the location outside it. Meant to be temporary for a trial; every on/off is written to the audit log.' },
   { key: 'chat.send', label: 'المحادثة مع الإدارة', label_en: 'Chat with HR', scope: 'employee', description: 'يبعت رسائل للإدارة من جوه التطبيق.', description_en: 'Sends messages to HR from inside the app.' },
   { key: 'admin.chat.manage', label: 'إدارة المحادثات', label_en: 'Manage conversations', scope: 'admin', description: 'يشوف كل محادثات الموظفين ويرد عليها.', description_en: 'Sees every employee conversation and replies.' },
   { key: 'admin.devices.manage', label: 'إدارة أجهزة الحسابات', label_en: 'Manage account devices', scope: 'admin', description: 'يشوف أجهزة كل حساب، يوافق على جهاز جديد، أو يفك ربط جهاز.', description_en: 'Sees every account’s devices, approves a new device, or unbinds one.' },
@@ -42,12 +43,12 @@ async function ensureCatalog() {
  * والصلاحيات نفسها بتتخزن لكل حساب لوحده والأدمن يقدر يغيّرها في أي وقت.
  */
 function defaultsFor(role) {
-  if (role === 'admin') return CATALOG.filter((p) => p.scope === 'admin').map((p) => p.key);
+  if (role === 'admin') return CATALOG.filter((p) => p.scope === 'admin' && !p.trial).map((p) => p.key);
   if (role === 'supervisor') {
     return ['attendance.check_in', 'attendance.check_out', 'attendance.history_own',
       'admin.records.view_all', 'admin.requests.review'];
   }
-  return CATALOG.filter((p) => p.scope === 'employee').map((p) => p.key);
+  return CATALOG.filter((p) => p.scope === 'employee' && !p.trial).map((p) => p.key);
 }
 
 async function listFor(userId) {

@@ -1,7 +1,7 @@
 'use strict';
 // Service Worker: بيخزن هيكل التطبيق (الصفحة + الملفات الثابتة) عشان يفتح بسرعة،
 // وكل نداءات الـ API بتروح للشبكة على طول (مفيش تخزين لبيانات الحضور).
-const CACHE = 'wa-shell-v10';
+const CACHE = 'wa-shell-v11';
 const SHELL = [
   '/',
   '/index.html',

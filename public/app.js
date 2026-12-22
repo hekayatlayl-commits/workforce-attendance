@@ -170,6 +170,7 @@ function viewToday() {
       </div>
       <p class="geo-note" id="geoNote">${t("اللوكيشن بيتسجل مع الحضور والانصراف بس.")}</p>
       <p class="geo-note" id="schedNote"></p>
+      <div id="trialBanner"></div>
     </div>
     <div class="card">
       <div class="card-title"><h2>${t("ملخص الشهر")}</h2><span class="sub" id="summaryMonth">${monthLabel(monthNow())}</span></div>
@@ -200,6 +201,10 @@ async function loadToday() {
     outBtn.textContent = rec && rec.check_out ? t("مسجّل انصراف {1}", { p1: (rec.check_out) }) : t("تسجيل الانصراف");
     inBtn.onclick = () => punch('in', inBtn);
     outBtn.onclick = () => punch('out', outBtn);
+    const banner = $('#trialBanner');
+    if (banner) banner.innerHTML = today.trial_mode
+      ? `<div class="trial-banner"><b>${t("وضع التجربة")}</b> — ${t("تقدر تسجّل من أي مكان، واللوكيشن بيتابع حتى بره نطاق العمل.")}</div>`
+      : '';
     const schedNote = $('#schedNote');
     if (schedNote && today.work_start) {
       schedNote.textContent = t("مواعيدك: من {1} لـ {2}", { p1: today.work_start, p2: today.work_end || '—' });
@@ -693,7 +698,7 @@ async function adminEmployees(body) {
           <div class="emp-top">
             <div class="avatar">${esc(u.name.trim().charAt(0))}</div>
             <div class="grow">
-              <div class="t1">${esc(u.name)} ${onlineBadge(u.today_status === 'open')} ${u.active ? '' : t("<span class=\"pill red\"><span class=\"dot\"></span>موقوف</span>")}</div>
+              <div class="t1">${esc(u.name)} ${onlineBadge(u.today_status === 'open')} ${u.trial_mode ? `<span class="pill amber"><span class="dot"></span>${t("وضع التجربة")}</span>` : ''} ${u.active ? '' : t("<span class=\"pill red\"><span class=\"dot\"></span>موقوف</span>")}</div>
               <div class="t2">${esc(u.employee_code || '—')} · ${esc(u.job_title || '—')} · ${esc(u.username)}</div>
               <div class="t2">${u.schedule ? `${t("المواعيد:")} ${esc(u.schedule.start)} – ${esc(u.schedule.end)} · ${u.schedule.custom ? t("مواعيد خاصة") : t("المواعيد الافتراضية")}` : '—'}</div>
             </div>
@@ -915,7 +920,7 @@ ${t("      علّم ✔ عند الصلاحية اللي عايز تفعّلها
     ${data.users.map((u) => `
       <div class="req-card">
         <div class="head">
-          <span class="who">${esc(u.name)}</span>
+          <span class="who">${esc(u.name)} ${u.permissions.includes('attendance.anywhere') ? `<span class="pill amber"><span class="dot"></span>${t("وضع التجربة")}</span>` : ''}</span>
           <span class="pill ${u.role === 'admin' ? '' : 'grey'}"><span class="dot"></span>${u.role === 'admin' ? t("أدمن") : t("موظف")}</span>
         </div>
         <div class="meta">${esc(u.username)} · ${esc(roleLabel(u.role))}${u.active ? '' : t(" · موقوف")}</div>
@@ -1121,7 +1126,7 @@ async function adminLocation(body) {
     return `<div class="card" style="box-shadow:none;border:1px solid var(--line);margin:0 0 10px;padding:12px 14px">
       <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
         <div>
-          <div style="font-weight:800;font-size:14px">${esc(r.name)} ${onlineBadge(!r.offline)}</div>
+          <div style="font-weight:800;font-size:14px">${esc(r.name)} ${onlineBadge(!r.offline)} ${r.trial_mode ? `<span class="pill amber"><span class="dot"></span>${t("وضع التجربة")}</span>` : ''}</div>
           <div class="sub" style="font-size:11.5px">${esc(r.employee_code || '')} ·${t(" حضور ")}${esc(r.check_in)}</div>
         </div>
         ${status}
