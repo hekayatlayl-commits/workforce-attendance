@@ -272,6 +272,11 @@ input, select, textarea { font-family: inherit; font-size: 15px; color: var(--te
 .perm-label { display: block; font-size: 13.5px; font-weight: 700; }
 .perm-desc { display: block; font-size: 11.5px; color: var(--muted); }
 
+/* ---------- map ---------- */
+.zone-map { height: 260px; border-radius: 14px; border: 1px solid var(--line); overflow: hidden; }
+.zone-map .leaflet-container { background: #dfe7e5; }
+:root[data-theme="dark"] .zone-map .leaflet-tile { filter: brightness(.75) contrast(1.05); }
+
 /* ---------- devices ---------- */
 .device-box {
   margin-top: 10px; border: 1px dashed var(--line-strong); border-radius: 12px;

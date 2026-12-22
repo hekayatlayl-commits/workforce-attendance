@@ -3,6 +3,20 @@
    المفتاح في القاموس هو النص العربي، والقيمة هي الترجمة الإنجليزية. */
 /* قاموس الترجمة: المفتاح هو النص العربي، والقيمة هي الترجمة الإنجليزية */
 const EN = {
+ "أماكن العمل المسموحة": "Allowed work locations",
+ "مكان": "Location",
+ "دوس على الخريطة أو اسحب الدبوس لتحديد المكان، وحدد النطاق (٢٠–١٢٠ متر). التسجيل بيترفض لو الموظف بره كل الأماكن دي.": "Tap the map or drag the pin to set the place, and pick the radius (20–120 m). Check-in is rejected when the employee is outside every location.",
+ "اسم المكان": "Location name",
+ "المقر": "Main office",
+ "نصف القطر": "Radius",
+ "متر": "m",
+ "إضافة المكان ده": "Add this location",
+ "مفيش أماكن مسجّلة — التسجيل شغال من غير تحقق مكان لحد ما تضيف مكان.": "No locations yet — check-in works without a location check until you add one.",
+ "الخريطة مش متاحة دلوقتي (محتاجة إنترنت).": "The map is not available right now (needs internet).",
+ "تمت إضافة المكان": "Location added",
+ "تحذف المكان ده؟": "Delete this location?",
+ "الخريطة مش جاهزة.": "The map is not ready.",
+ "مش قادرين نحدد مكانك.": "We could not get your location.",
  "مفيش أجهزة مسجّلة لسه.": "No devices registered yet.",
  "مربوط": "Bound",
  "مستني موافقة": "Waiting for approval",

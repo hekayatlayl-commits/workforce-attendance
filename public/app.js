@@ -1028,7 +1028,7 @@ function viewSettings() {
       </form>
     </div>
 
-    ${can('admin.location.manage') ? '<div class="card" id="workAreaCard"><div class="empty">…</div></div><div class="card" id="adminSettingsCard"></div>' : ''}`;
+    ${can('admin.location.manage') ? '<div class="card" id="zonesCard"><div class="empty">…</div></div><div class="card" id="workAreaCard"><div class="empty">…</div></div><div class="card" id="adminSettingsCard"></div>' : ''}`;
 }
 
 async function loadSettings() {
@@ -1102,6 +1102,8 @@ async function loadSettings() {
   }
 
   if (can('admin.location.manage')) {
+    const zcard = $('#zonesCard');
+    if (zcard) { try { await renderZones(zcard); } catch (e) { zcard.innerHTML = `<div class="empty">${esc(e.message)}</div>`; } }
     const card = $('#workAreaCard');
     try {
       const areas = await api('/api/admin/work-areas');
@@ -1180,6 +1182,88 @@ function bindWorkAreaForm(root, areas) {
       render();
     } catch (err) { toast(err.message, 'error'); }
   };
+}
+
+
+/* ---------------- أماكن العمل على الخريطة ---------------- */
+let zoneMap = null;
+let zoneMarker = null;
+let zoneCircle = null;
+
+async function renderZones(card) {
+  const data = await api('/api/admin/zones').catch((err) => ({ error: err.message }));
+  if (data.error) { card.innerHTML = `<div class="empty">${esc(data.error)}</div>`; return; }
+  const zones = data.zones || [];
+  const center = zones[0] || data.default_area || { lat: 31.2001, lng: 29.9187, radius_m: 100 };
+
+  card.innerHTML = `
+    <div class="card-title"><h2>${t("أماكن العمل المسموحة")}</h2><span class="sub">${zones.length} ${t("مكان")}</span></div>
+    <p class="geo-note" style="text-align:right;margin:0 0 10px">${t("دوس على الخريطة أو اسحب الدبوس لتحديد المكان، وحدد النطاق (٢٠–١٢٠ متر). التسجيل بيترفض لو الموظف بره كل الأماكن دي.")}</p>
+    <div id="zoneMap" class="zone-map"></div>
+    <form id="zoneForm" class="form-grid" style="margin-top:12px">
+      <label class="field"><span>${t("اسم المكان")}</span><input name="name" value="${esc(zones.length ? t("مكان") + ' ' + (zones.length + 1) : t("المقر"))}" maxlength="60" /></label>
+      <label class="field"><span>${t("نصف القطر")}: <b id="zoneRadiusVal">${center.radius_m || 100}</b> ${t("متر")}</span>
+        <input type="range" id="zoneRadius" name="radius_m" min="20" max="120" step="5" value="${Math.min(120, center.radius_m || 100)}" /></label>
+      <div class="btn-row">
+        <button class="btn btn-primary" type="submit">${t("إضافة المكان ده")}</button>
+        <button class="btn btn-ghost" type="button" id="zoneHere">${t("استخدم موقعي الحالي")}</button>
+      </div>
+    </form>
+    <div id="zoneList">${zones.map((z) => `
+      <div class="row-item">
+        <div class="grow">
+          <div class="t1">${esc(z.name)}</div>
+          <div class="t2">${z.radius_m} ${t("متر")} · ${z.lat.toFixed(5)}, ${z.lng.toFixed(5)}</div>
+        </div>
+        <button class="btn btn-ghost btn-sm" data-zone-del="${z.id}">${t("حذف")}</button>
+      </div>`).join('') || `<div class="empty">${t("مفيش أماكن مسجّلة — التسجيل شغال من غير تحقق مكان لحد ما تضيف مكان.")}</div>`}
+    </div>`;
+
+  if (!window.L) {
+    document.getElementById('zoneMap').innerHTML = `<div class="empty">${t("الخريطة مش متاحة دلوقتي (محتاجة إنترنت).")}</div>`;
+  } else {
+    zoneMap = L.map('zoneMap', { zoomControl: true, attributionControl: false }).setView([center.lat, center.lng], 16);
+    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(zoneMap);
+    zones.forEach((z) => L.circle([z.lat, z.lng], { radius: z.radius_m, color: '#0f766e', fillOpacity: 0.12 }).addTo(zoneMap));
+    zoneCircle = L.circle([center.lat, center.lng], { radius: Math.min(120, center.radius_m || 100), color: '#dc2626', fillOpacity: 0.15 }).addTo(zoneMap);
+    zoneMarker = L.marker([center.lat, center.lng], { draggable: true }).addTo(zoneMap);
+    zoneMarker.on('drag', () => { const p = zoneMarker.getLatLng(); zoneCircle.setLatLng(p); });
+    zoneMap.on('click', (e) => { zoneMarker.setLatLng(e.latlng); zoneCircle.setLatLng(e.latlng); });
+    setTimeout(() => zoneMap.invalidateSize(), 200);
+  }
+
+  const radiusEl = $('#zoneRadius');
+  radiusEl.oninput = () => {
+    $('#zoneRadiusVal').textContent = radiusEl.value;
+    if (zoneCircle) zoneCircle.setRadius(Number(radiusEl.value));
+  };
+
+  $('#zoneHere').onclick = () => {
+    if (!navigator.geolocation) return toast(t("المتصفح مش بيدعم تحديد الموقع."), 'error');
+    navigator.geolocation.getCurrentPosition((pos) => {
+      const p = { lat: pos.coords.latitude, lng: pos.coords.longitude };
+      if (zoneMarker) { zoneMarker.setLatLng(p); zoneCircle.setLatLng(p); zoneMap.setView(p, 17); }
+    }, () => toast(t("مش قادرين نحدد مكانك."), 'error'), { enableHighAccuracy: true, timeout: 12000 });
+  };
+
+  $('#zoneForm').onsubmit = async (e) => {
+    e.preventDefault();
+    if (!zoneMarker) return toast(t("الخريطة مش جاهزة."), 'error');
+    const p = zoneMarker.getLatLng();
+    try {
+      await api('/api/admin/zones', { method: 'POST', body: { name: e.target.elements.name.value, lat: p.lat, lng: p.lng, radius_m: Number(radiusEl.value) } });
+      toast(t("تمت إضافة المكان"));
+      renderZones(card);
+    } catch (err) { toast(err.message, 'error'); }
+  };
+
+  card.querySelectorAll('[data-zone-del]').forEach((b) => {
+    b.onclick = async () => {
+      if (!window.confirm(t("تحذف المكان ده؟"))) return;
+      try { await api(`/api/admin/zones/${b.dataset.zoneDel}`, { method: 'DELETE' }); toast(t("تم الحذف")); renderZones(card); }
+      catch (err) { toast(err.message, 'error'); }
+    };
+  });
 }
 
 /* ---------------- التقارير ---------------- */

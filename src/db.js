@@ -117,6 +117,16 @@ CREATE INDEX IF NOT EXISTS idx_correction_user ON correction_requests (user_id, 
 CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications (user_id, read_at);
 CREATE INDEX IF NOT EXISTS idx_user_permissions_user ON user_permissions (user_id);
 
+CREATE TABLE IF NOT EXISTS work_zones (
+  id         SERIAL PRIMARY KEY,
+  name       TEXT NOT NULL,
+  lat        DOUBLE PRECISION NOT NULL,
+  lng        DOUBLE PRECISION NOT NULL,
+  radius_m   INTEGER NOT NULL DEFAULT 100,
+  created_by INTEGER,
+  created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS devices (
   id            SERIAL PRIMARY KEY,
   user_id       INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -197,7 +207,7 @@ ALTER TABLE permissions ADD COLUMN IF NOT EXISTS label_en TEXT;
 ALTER TABLE permissions ADD COLUMN IF NOT EXISTS description_en TEXT;
 `;
 
-const ID_TABLES = ['users', 'attendance', 'leave_requests', 'correction_requests', 'notifications', 'devices'];
+const ID_TABLES = ['users', 'attendance', 'leave_requests', 'correction_requests', 'notifications', 'devices', 'work_zones'];
 
 /** تحويل علامات الاستفهام ? لصيغة Postgres ($1, $2 ...) */
 function positional(sql) {

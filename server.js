@@ -460,6 +460,13 @@ app.post('/api/check-in', perms.requirePerm('attendance.check_in'), async (req, 
   if (!dev.ok) return res.status(dev.status).json({ error: dev.error, code: dev.code });
   const geo = geoFrom(req.body);
   if (!geo) return res.status(400).json({ error: 'لازم نعرف مكانك وقت التسجيل. فعّل اللوكيشن واسمح للمتصفح.' });
+  const zone = await zoneCheck(geo.lat, geo.lng);
+  if (zone.configured && !zone.inside) {
+    return res.status(403).json({
+      code: 'outside_zone',
+      error: `أنت بره أماكن العمل المسموحة. أقرب مكان «${zone.nearest ? zone.nearest.name : '—'}» بعيد عنك ${zone.distance} متر (المسموح ${zone.nearest ? zone.nearest.radius_m : 0} متر).`,
+    });
+  }
   const today = t.dayKey();
   const existing = await getRecord(req.user.id, today);
   if (existing && existing.check_in_at) return res.status(409).json({ error: 'أنت مسجّل حضور النهارده بالفعل.' });
@@ -1175,6 +1182,27 @@ async function siteArea() {
   return { lat, lng, radius_m: radius, source: 'site' };
 }
 
+/** كل أماكن العمل المسموحة (أكتر من موقع) */
+async function allZones() {
+  const rows = await db.prepare('SELECT * FROM work_zones ORDER BY id').all();
+  return rows.map((z) => ({ id: z.id, name: z.name, lat: Number(z.lat), lng: Number(z.lng), radius_m: Number(z.radius_m) }));
+}
+
+/** هل النقطة جوه أي مكان مسموح؟ وبترجع أقرب مكان والمسافة */
+async function zoneCheck(lat, lng) {
+  const zones = await allZones();
+  // التحقق المكاني بيشتغل بس لما الأدمن يحدد أماكن عمل على الخريطة.
+  // الإعداد القديم (نصف القطر) بيفضل للتنبيهات بس، عشان مفيش موظف يتقفل على إحداثيات قديمة.
+  if (!zones.length) return { configured: false, inside: true, nearest: null, distance: null };
+  let best = null;
+  for (const z of zones) {
+    const d = Math.round(distanceMeters(z.lat, z.lng, lat, lng));
+    if (!best || d - z.radius_m < best.distance - best.radius) best = { zone: z, distance: d, radius: z.radius_m };
+    if (d <= z.radius_m) return { configured: true, inside: true, nearest: z, distance: d };
+  }
+  return { configured: true, inside: false, nearest: best ? best.zone : null, distance: best ? best.distance : null };
+}
+
 async function areaFor(userId) {
   const row = await db.prepare('SELECT lat, lng, radius_m FROM work_areas WHERE user_id = ?').get(userId);
   if (row) return { lat: Number(row.lat), lng: Number(row.lng), radius_m: Number(row.radius_m), source: 'employee' };
@@ -1406,6 +1434,47 @@ app.delete('/api/admin/work-areas/:userId', perms.requirePerm('admin.location.ma
     details: { scope: 'user', cleared: true },
   });
   res.json({ ok: true });
+});
+
+// ---------- أماكن العمل المسموحة (أكتر من موقع) ----------
+app.get('/api/admin/zones', perms.requireAnyPerm(['admin.location.manage', 'admin.branches.manage']), async (req, res) => {
+  res.json({ zones: await allZones(), default_area: await siteArea() });
+});
+
+app.post('/api/admin/zones', perms.requireAnyPerm(['admin.location.manage', 'admin.branches.manage']), async (req, res) => {
+  const name = String(req.body?.name || '').trim().slice(0, 60) || 'مكان عمل';
+  const lat = Number(req.body?.lat);
+  const lng = Number(req.body?.lng);
+  const radius = Math.round(Number(req.body?.radius_m || 100));
+  if (!Number.isFinite(lat) || !Number.isFinite(lng) || Math.abs(lat) > 90 || Math.abs(lng) > 180) {
+    return res.status(400).json({ error: 'إحداثيات غير صحيحة.' });
+  }
+  if (!Number.isFinite(radius) || radius < 20 || radius > 120) {
+    return res.status(400).json({ error: 'نصف القطر لازم يكون بين ٢٠ و١٢٠ متر.' });
+  }
+  const info = await db.prepare(`INSERT INTO work_zones (name, lat, lng, radius_m, created_by, created_at) VALUES (?,?,?,?,?,?)`)
+    .run(name, lat, lng, radius, req.user.id, nowIso());
+  await audit.record(req, {
+    action: 'zone.create', targetType: 'settings', targetName: name,
+    summaryAr: `أضاف مكان عمل «${name}» على ${lat.toFixed(5)}, ${lng.toFixed(5)} بنصف قطر ${radius} متر`,
+    summaryEn: `Added work location "${name}" at ${lat.toFixed(5)}, ${lng.toFixed(5)} with a ${radius} metre radius`,
+    details: { lat, lng, radius_m: radius },
+  });
+  res.status(201).json({ ok: true, id: Number(info.lastInsertRowid), zones: await allZones() });
+});
+
+app.delete('/api/admin/zones/:id', perms.requireAnyPerm(['admin.location.manage', 'admin.branches.manage']), async (req, res) => {
+  const id = Number(req.params.id);
+  const zone = await db.prepare('SELECT * FROM work_zones WHERE id = ?').get(id);
+  if (!zone) return res.status(404).json({ error: 'المكان مش موجود.' });
+  await db.prepare('DELETE FROM work_zones WHERE id = ?').run(id);
+  await audit.record(req, {
+    action: 'zone.delete', targetType: 'settings', targetName: zone.name,
+    summaryAr: `حذف مكان عمل «${zone.name}»`,
+    summaryEn: `Deleted work location "${zone.name}"`,
+    details: { lat: Number(zone.lat), lng: Number(zone.lng), radius_m: Number(zone.radius_m) },
+  });
+  res.json({ ok: true, zones: await allZones() });
 });
 
 // ---------- إدارة أجهزة الحسابات ----------
