@@ -1,0 +1,11 @@
+name: keep-alive
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping the app so the free instance stays awake
+        run: curl -sS -m 60 -o /dev/null -w "status=%{http_code} time=%{time_total}s\n" https://workforce-attendance-bmtu.onrender.com/api/version
