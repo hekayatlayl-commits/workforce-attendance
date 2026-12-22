@@ -203,6 +203,97 @@ async function loadToday() {
   }
 }
 
+const GEO_TIMEOUT_MS = 12000;
+const GEO_REUSE_MS = 45000;
+
+function getPosition() {
+  // لو التتبّع شغال وماسك موقع حديث، بنستخدمه بدل ما نطلب من المتصفح تاني
+  // (طلب تاني والـ watch شغال ممكن يعلّق على بعض المتصفحات).
+  if (track && track.last && track.at && Date.now() - track.at < GEO_REUSE_MS) {
+    return Promise.resolve({ lat: track.last.lat, lng: track.last.lng, accuracy: track.last.accuracy });
+  }
+  return new Promise((resolve, reject) => {
+    if (!navigator.geolocation) return reject(new Error(t("المتصفح مش بيدعم تحديد الموقع.")));
+    let done = false;
+    const finish = (fn, value) => { if (done) return; done = true; clearTimeout(timer); fn(value); };
+    // ساعة أمان: لو المتصفح ما ردّش خالص (زي لما المستخدم يسيب نافذة السماح مفتوحة)
+    // بنفكّ الزرار وبنديله رسالة، عشان الشاشة ما تعلّقش أبدًا.
+    const timer = setTimeout(() => finish(reject, new Error(t("المتصفح ما ردّش على طلب اللوكيشن. افتح اللوكيشن وجرّب تاني."))), GEO_TIMEOUT_MS + 3000);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => finish(resolve, { lat: pos.coords.latitude, lng: pos.coords.longitude, accuracy: pos.coords.accuracy }),
+      (err) => finish(reject, new Error(err.code === 1
+        ? t("لازم تسمح للمتصفح بالوصول للوكيشن عشان نقدر نسجّل.")
+        : t("مش قادرين نحدد مكانك. جرّب تاني في مكان مفتوح."))),
+      { enableHighAccuracy: true, timeout: GEO_TIMEOUT_MS, maximumAge: 30000 },
+    );
+  });
+}
+
+async function apiWithRetry(path, options, tries = 2) {
+  let lastErr = null;
+  for (let i = 0; i < tries; i += 1) {
+    try {
+      return await api(path, options);
+    } catch (err) {
+      lastErr = err;
+      if (i < tries - 1) await new Promise((r) => setTimeout(r, 900));
+    }
+  }
+  throw lastErr;
+}
+
+async function punch(kind, btn) {
+  if (btn.dataset.busy === '1') return;
+  btn.dataset.busy = '1';
+  btn.disabled = true;
+  btn.classList.add('btn-busy');
+  const say = (txt) => { btn.textContent = txt; };
+  const word = kind === 'in' ? t("تسجيل الحضور") : t("تسجيل الانصراف");
+  // ساعة أمان نهائية: مهما حصل، الزرار بيتفكّ ومفيش ريفريش
+  const guard = setTimeout(() => {
+    if (btn.dataset.busy !== '1') return;
+    delete btn.dataset.busy;
+    btn.classList.remove('btn-busy');
+    btn.disabled = false;
+    btn.textContent = word;
+    toast(t("العملية خدت وقت طويل. جرّب تاني."), 'error');
+  }, 75000);
+  let result = null;
+  let errMsg = null;
+  try {
+    say(t("بنجيب اللوكيشن…"));
+    const geo = await getPosition();
+    say(t("بنحفظ…"));
+    result = await apiWithRetry(`/api/${kind === 'in' ? 'check-in' : 'check-out'}`, {
+      method: 'POST',
+      body: { ...geo, device_id: deviceId(), platform: navigator.platform || '' },
+      timeoutMs: 15000,
+    }, 2);
+  } catch (err) {
+    // مش عارفين التسجيل حصل ولا لأ (الشبكة قطعت بعد الإرسال): بنسأل السيرفر عن الحقيقة
+    say(t("بنأكد التسجيل…"));
+    const truth = await api('/api/today', { timeoutMs: 12000 }).catch(() => null);
+    const rec = truth && truth.record;
+    if (rec && (kind === 'in' ? rec.check_in : rec.check_out)) result = { record: rec, late_minutes: rec.late_minutes || 0 };
+    else errMsg = err.message;
+  } finally {
+    clearTimeout(guard);
+    delete btn.dataset.busy;
+    btn.classList.remove('btn-busy');
+    btn.disabled = false;
+    btn.textContent = word;
+  }
+  if (result) {
+    toast(kind === 'in' ? t("تم تسجيل حضورك") : t("تم تسجيل انصرافك"));
+    if (kind === 'in') startTracking(); else stopTracking();
+    if (kind === 'in' && result.late_minutes > 0) toast(t("سجّلت متأخر {1} دقيقة", { p1: (result.late_minutes) }), 'error');
+  } else {
+    toast(errMsg || t("حصل خطأ، جرّب تاني."), 'error');
+  }
+  // الشاشة بتتحدّث من غير ما نستنى أي حاجة، والزرار بيرجع لحالته الطبيعية
+  render().catch(() => {});
+}
+
 function viewHistory() {
   return `
     <div class="card">
