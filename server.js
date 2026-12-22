@@ -236,7 +236,7 @@ async function monthSummary(userId, month) {
       netMin += nm;
       if (r.overtime_approved && nm > STANDARD_MIN) otMin += nm - STANDARD_MIN;
     }
-    if (schedule.lateMinutes(userId, r.check_in_at) > 0) lateDays += 1;
+    if (!isTrial(userId) && schedule.lateMinutes(userId, r.check_in_at) > 0) lateDays += 1;
   }
 
   let absent = 0;
@@ -1772,7 +1772,7 @@ app.post('/api/admin/devices/:id/unbind', perms.requirePerm('admin.devices.manag
 
 // ---------- مراجعة اليوم ----------
 function dayItemAttendance(row) {
-  const late = row.check_in_at ? t.lateMinutes(row.check_in_at, WORK_START) : 0;
+  const late = row.check_in_at && !isTrial(row.user_id) ? schedule.lateMinutes(row.user_id, row.check_in_at) : 0;
   const view = recordView(row);
   return {
     key: `att:${row.id}`,
