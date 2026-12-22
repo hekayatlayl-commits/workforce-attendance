@@ -49,12 +49,19 @@ function toast(msg, kind = 'ok') {
 }
 
 const API_TIMEOUT_MS = 20000;
+// كل شاشة ليها تحكم إلغاء: أي طلب من شاشة قديمة بيتلغي أول ما ننتقل لشاشة تانية
+let screenAbort = null;
 
 async function api(path, options = {}) {
   // كل طلب له سقف زمني: لو السيرفر أو الشبكة ما ردّوش، بنرجّع خطأ بدل ما الشاشة تعلّق
   const { timeoutMs = API_TIMEOUT_MS, ...opts } = options;
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  let byScreen = false;
+  if (screenAbort && !opts.signal) {
+    if (screenAbort.signal.aborted) { byScreen = true; ctrl.abort(); }
+    else screenAbort.signal.addEventListener('abort', () => { byScreen = true; ctrl.abort(); }, { once: true });
+  }
   let res;
   try {
     res = await fetch(path, {
@@ -65,7 +72,10 @@ async function api(path, options = {}) {
       body: opts.body ? JSON.stringify(opts.body) : undefined,
     });
   } catch (err) {
-    if (err && err.name === 'AbortError') throw new Error(t("السيرفر ما ردّش في الوقت المناسب. جرّب تاني."));
+    if (err && err.name === 'AbortError') {
+      if (byScreen) throw new Error('aborted');
+      throw new Error(t("السيرفر ما ردّش في الوقت المناسب. جرّب تاني."));
+    }
     throw new Error(t("مفيش اتصال بالسيرفر. اتأكد من النت وجرّب تاني."));
   } finally {
     clearTimeout(timer);
@@ -213,6 +223,7 @@ async function loadToday() {
     outBtn.textContent = rec && rec.check_out ? t("مسجّل انصراف {1}", { p1: (rec.check_out) }) : t("تسجيل الانصراف");
     inBtn.onclick = () => punch('in', inBtn);
     outBtn.onclick = () => punch('out', outBtn);
+    state.trialMode = !!today.trial_mode;
     const banner = $('#trialBanner');
     if (banner) banner.innerHTML = today.trial_mode
       ? `<div class="trial-banner"><b>${t("وضع التجربة")}</b> — ${t("تقدر تسجّل من أي مكان، واللوكيشن بيتابع حتى بره نطاق العمل.")}</div>`
@@ -1060,7 +1071,7 @@ async function sendPing(pos) {
     const res = await api('/api/location/ping', { method: 'POST', body: { lat: pos.lat, lng: pos.lng, accuracy: pos.accuracy } });
     track.lastSentAt = Date.now();
     track.offline = false;
-    if (res.in_range === false) toast(t("انت خارج نطاق العمل ({1} متر)", { p1: (res.distance_m) }), 'error');
+    if (res.in_range === false && !state.trialMode) toast(t("انت خارج نطاق العمل ({1} متر)", { p1: (res.distance_m) }), 'error');
   } catch (err) {
     if (/مسجّل انصراف|مش مسجّل حضور|صلاحية/.test(err.message)) stopTracking();
     else queuePing(pos);
@@ -1974,13 +1985,20 @@ const LOADERS = {
 
 async function render() {
   clearInterval(state.clockTimer);
+  // إلغاء أي طلب من الشاشة اللي فاتت عشان ما يعلّقش التنقل
+  if (screenAbort) screenAbort.abort();
+  screenAbort = new AbortController();
   const view = $('#view');
   const banner = state.me && state.me.must_change_password ? `
     <div class="temp-banner" role="status">
       <span>${t("لسه على الباسورد المؤقت — غيّره دلوقتي.")}</span>
       <button class="btn btn-sm btn-outline" id="goChangePw">${t("تغيير الباسورد")}</button>
     </div>` : '';
-  view.innerHTML = banner + VIEWS[state.tab]();
+  try {
+    view.innerHTML = banner + VIEWS[state.tab]();
+  } catch (err) {
+    view.innerHTML = banner + `<div class="card"><div class="empty">${t("مش قادرين نفتح الشاشة دي. جرّب تاني.")}</div></div>`;
+  }
   $('#nav').innerHTML = navHtml();
   document.querySelectorAll('.nav-btn').forEach((b) => {
     b.onclick = () => { state.tab = b.dataset.tab; render(); };
@@ -1993,10 +2011,14 @@ async function render() {
   const firstName = String(state.me.name || '').trim().split(/\s+/)[0] || '';
   $('#greeting').textContent = t("أهلاً {1}", { p1: firstName });
   if (state.tab === 'today') startClock();
+  const loading = LOADERS[state.tab]();
+  // سقف زمني لتحميل الشاشة: مهما حصل، الواجهة ما تفضلش مقفولة
+  const timeout = new Promise((resolve) => setTimeout(() => resolve('timeout'), 15000));
   try {
-    await LOADERS[state.tab]();
+    const result = await Promise.race([loading, timeout]);
+    if (result === 'timeout') toast(t("الشاشة بتاخد وقت طويل — جرّب تحديث لو البيانات ما ظهرتش."), 'error');
   } catch (err) {
-    toast(err.message, 'error');
+    if (!/aborted|abort/i.test(String(err && err.message))) toast(err.message, 'error');
   }
 }
 

@@ -28,6 +28,7 @@ async function bootstrap() {
   await seed();
   await backfillPermissions();
   await schedule.load(); // مواعيد العمل: الافتراضي + التخصيص لكل حساب
+  await loadTrialUsers();
   await flagDefaultPasswords();
   await ensurePrimaryAdmin();
   setInterval(() => {
@@ -57,6 +58,15 @@ async function ensurePrimaryAdmin() {
   const first = await db.prepare("SELECT id FROM users WHERE role = 'admin' ORDER BY id LIMIT 1").get();
   if (first) await db.prepare('UPDATE users SET is_primary = 1 WHERE id = ?').run(first.id);
 }
+
+// حسابات وضع التجربة (بتتحدث عند أي منح/سحب صلاحية وعند التشغيل)
+const trialUsers = new Set();
+async function loadTrialUsers() {
+  const rows = await db.prepare("SELECT user_id FROM user_permissions WHERE permission_key = 'attendance.anywhere'").all();
+  trialUsers.clear();
+  for (const r of rows) trialUsers.add(Number(r.user_id));
+}
+const isTrial = (userId) => trialUsers.has(Number(userId));
 
 async function backfillPermissions() {
   const pairs = [
@@ -182,7 +192,7 @@ function recordView(r) {
     check_in: r.check_in_at ? t.time12(new Date(r.check_in_at)) : null,
     check_out: r.check_out_at ? t.time12(new Date(r.check_out_at)) : null,
     net_hours: netMin === null ? null : round1(netMin / 60),
-    late_minutes: r.check_in_at ? schedule.lateMinutes(r.user_id, r.check_in_at) : 0,
+    late_minutes: r.check_in_at && !isTrial(r.user_id) ? schedule.lateMinutes(r.user_id, r.check_in_at) : 0,
     early_leave_minutes: r.check_out_at ? schedule.earlyLeaveMinutes(r.user_id, r.check_out_at) : 0,
     work_start: schedule.get(r.user_id).start,
     work_end: schedule.get(r.user_id).end,
@@ -494,7 +504,7 @@ app.post('/api/check-in', perms.requirePerm('attendance.check_in'), async (req, 
       VALUES (?,?,?,?,?,?)`).run(req.user.id, today, at, geo.lat, geo.lng, geo.accuracy);
   }
   await auditPunch(req.user, 'in', at, geo);
-  const late = schedule.lateMinutes(req.user.id, at);
+  const late = isTrial(req.user.id) ? 0 : schedule.lateMinutes(req.user.id, at);
   const saved = recordView(await getRecord(req.user.id, today));
   res.json({ record: saved, late_minutes: late });
   notifyPunch(req.user, 'in', at, geo).catch(() => {});
@@ -884,7 +894,9 @@ app.post('/api/admin/permissions', perms.requirePerm('admin.permissions.manage')
   }
 
   if (granted) await perms.grant(userId, key, req.user.id);
+  if (key === 'attendance.anywhere') await loadTrialUsers();
   else await perms.revoke(userId, key);
+  if (key === 'attendance.anywhere') await loadTrialUsers();
   const label = (perms.CATALOG.find((p) => p.key === key) || {}).label || key;
   const permDef = perms.CATALOG.find((p) => p.key === key) || {};
   await audit.record(req, {
@@ -1350,7 +1362,7 @@ app.post('/api/location/ping', perms.requirePerm('attendance.location_track'), a
   let inRange = null;
   if (area) {
     distance = distanceMeters(area.lat, area.lng, lat, lng);
-    inRange = distance <= area.radius_m;
+    inRange = trialMode ? null : distance <= area.radius_m; // وضع التجربة: مفيش تحذير خروج من النطاق
   }
 
   const at = clampPingTime(req.body?.recorded_at);

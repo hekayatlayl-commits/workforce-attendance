@@ -150,6 +150,8 @@ const EN = {
  "المواعيد": "Schedule",
  "المواعيد:": "Hours:",
  "وضع التجربة": "Trial mode",
+ "الشاشة بتاخد وقت طويل — جرّب تحديث لو البيانات ما ظهرتش.": "This screen is taking too long — refresh if the data doesn't show.",
+ "مش قادرين نفتح الشاشة دي. جرّب تاني.": "Couldn't open this screen. Try again.",
  "تقدر تسجّل من أي مكان، واللوكيشن بيتابع حتى بره نطاق العمل.": "You can check in from anywhere, and the location keeps tracking outside the work area.",
  "مواعيد العمل الافتراضية": "Default working hours",
  "دي المواعيد اللي بتطبق على أي حساب مش متحدد له مواعيد خاصة من شاشة الموظفين.": "These apply to every account that doesn't have custom hours set from the employees screen.",
