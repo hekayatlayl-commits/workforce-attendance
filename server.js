@@ -1780,7 +1780,7 @@ async function buildDay(date) {
   const pending = items.filter((i) => !i.decision || i.changed).length;
   // مين حاضر دلوقتي: مسجّل حضور ولسه ما سجّلش انصراف في نفس اليوم
   const onlineIds = date === t.dayKey()
-    ? items.filter((i) => i.type === 'check_in').map((i) => i.user_id).filter((uid) => !items.some((x) => x.user_id === uid && x.type === 'check_out'))
+    ? (await db.prepare('SELECT user_id FROM attendance WHERE work_date = ? AND check_in_at IS NOT NULL AND check_out_at IS NULL').all(date)).map((r) => r.user_id)
     : [];
   return { date, online_ids: onlineIds, items, counts: { total: items.length, pending, approved: items.filter((i) => i.decision === 'approved' && !i.changed).length, rejected: items.filter((i) => i.decision === 'rejected' && !i.changed).length } };
 }
