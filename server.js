@@ -1436,6 +1436,80 @@ app.delete('/api/admin/work-areas/:userId', perms.requirePerm('admin.location.ma
   res.json({ ok: true });
 });
 
+// ---------- ملاحظات الإدارة وإعلانات عامة ----------
+app.get('/api/notes', requireAuth, async (req, res) => {
+  const rows = await db.prepare(`SELECT * FROM notes WHERE to_id = ? OR to_id IS NULL ORDER BY created_at DESC LIMIT 50`).all(req.user.id);
+  res.json({
+    notes: rows.map((n) => ({
+      id: n.id, from: n.from_name, broadcast: n.to_id === null,
+      body: n.body, at: n.created_at, read: !!n.read_at,
+    })),
+    unread: rows.filter((n) => !n.read_at).length,
+  });
+});
+
+app.post('/api/notes/read', requireAuth, async (req, res) => {
+  const id = Number(req.body?.id);
+  if (!id) return res.status(400).json({ error: 'اختار الملاحظة.' });
+  await db.prepare('UPDATE notes SET read_at = ? WHERE id = ? AND (to_id = ? OR to_id IS NULL) AND read_at IS NULL')
+    .run(nowIso(), id, req.user.id);
+  res.json({ ok: true });
+});
+
+app.get('/api/admin/notes', perms.requireAnyPerm(['admin.employees.manage', 'admin.day.review']), async (req, res) => {
+  const rows = await db.prepare('SELECT * FROM notes ORDER BY created_at DESC LIMIT 100').all();
+  const users = await db.prepare('SELECT id, name, role, active FROM users ORDER BY name').all();
+  res.json({
+    users,
+    notes: rows.map((n) => ({
+      id: n.id, from: n.from_name, to_id: n.to_id,
+      to_name: n.to_id ? ((users.find((u) => u.id === n.to_id) || {}).name || '—') : null,
+      body: n.body, at: n.created_at, read: !!n.read_at,
+    })),
+  });
+});
+
+app.post('/api/admin/notes', perms.requireAnyPerm(['admin.employees.manage', 'admin.day.review']), async (req, res) => {
+  const body = String(req.body?.body || '').trim().slice(0, 2000);
+  const toId = req.body?.to_id === null || req.body?.to_id === undefined || req.body?.to_id === '' ? null : Number(req.body.to_id);
+  if (body.length < 2) return res.status(400).json({ error: 'اكتب نص الملاحظة.' });
+  let target = null;
+  if (toId !== null) {
+    target = await db.prepare('SELECT id, name FROM users WHERE id = ?').get(toId);
+    if (!target) return res.status(404).json({ error: 'الحساب مش موجود.' });
+  }
+  const info = await db.prepare('INSERT INTO notes (from_id, from_name, to_id, body, created_at) VALUES (?,?,?,?,?)')
+    .run(req.user.id, req.user.name, toId, body, nowIso());
+  const noteId = Number(info.lastInsertRowid);
+  if (target) {
+    await notify(target.id, 'ملاحظة من الإدارة', body.slice(0, 160), 'Note from management', body.slice(0, 160));
+  } else {
+    const staff = await db.prepare("SELECT id FROM users WHERE active = 1 AND role <> 'admin'").all();
+    for (const u of staff) await notify(u.id, 'إعلان من الإدارة', body.slice(0, 160), 'Announcement from management', body.slice(0, 160));
+  }
+  await audit.record(req, {
+    action: 'note.create', targetType: 'user', targetId: toId, targetName: target ? target.name : null,
+    summaryAr: target ? `كتب ملاحظة لـ «${target.name}»: ${body.slice(0, 80)}` : `نشر إعلان لكل الموظفين: ${body.slice(0, 80)}`,
+    summaryEn: target ? `Wrote a note to "${target.name}": ${body.slice(0, 80)}` : `Posted an announcement to all employees: ${body.slice(0, 80)}`,
+    details: { note_id: noteId, broadcast: toId === null },
+  });
+  res.status(201).json({ ok: true, id: noteId });
+});
+
+app.delete('/api/admin/notes/:id', perms.requireAnyPerm(['admin.employees.manage', 'admin.day.review']), async (req, res) => {
+  const id = Number(req.params.id);
+  const note = await db.prepare('SELECT * FROM notes WHERE id = ?').get(id);
+  if (!note) return res.status(404).json({ error: 'الملاحظة مش موجودة.' });
+  await db.prepare('DELETE FROM notes WHERE id = ?').run(id);
+  await audit.record(req, {
+    action: 'note.delete', targetType: 'user', targetId: note.to_id, targetName: null,
+    summaryAr: `حذف ${note.to_id ? 'ملاحظة' : 'إعلان'}: ${note.body.slice(0, 80)}`,
+    summaryEn: `Deleted a ${note.to_id ? 'note' : 'announcement'}: ${note.body.slice(0, 80)}`,
+    details: { note_id: id, body: note.body },
+  });
+  res.json({ ok: true });
+});
+
 // ---------- مسار الموظف في يوم ----------
 app.get('/api/admin/path', perms.requirePerm('admin.records.view_all'), async (req, res) => {
   const userId = Number(req.query.user_id);

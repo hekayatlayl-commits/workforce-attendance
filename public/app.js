@@ -358,10 +358,34 @@ async function loadLeave() {
 }
 
 function viewNotifications() {
-  return `<div class="card"><div class="card-title"><h2>${t("الإشعارات")}</h2></div><div id="notifList"><div class="empty">${t("جاري التحميل…")}</div></div></div>`;
+  return `<div class="card"><div class="card-title"><h2>${t("ملاحظات وإعلانات الإدارة")}</h2></div><div id="notesList"><div class="empty">${t("جاري التحميل…")}</div></div></div>
+    <div class="card"><div class="card-title"><h2>${t("الإشعارات")}</h2></div><div id="notifList"><div class="empty">${t("جاري التحميل…")}</div></div></div>`;
+}
+
+async function loadNotes() {
+  const box = $('#notesList');
+  if (!box) return;
+  try {
+    const data = await api('/api/notes');
+    box.innerHTML = data.notes.length ? data.notes.map((n) => `
+      <div class="req-card" data-note="${n.id}">
+        <div class="head">
+          <span class="who">${esc(n.from)}</span>
+          ${n.broadcast ? `<span class="pill blue"><span class="dot"></span>${t("إعلان للجميع")}</span>` : `<span class="pill"><span class="dot"></span>${t("ملاحظة خاصة")}</span>`}
+        </div>
+        <div class="reason">${esc(n.body)}</div>
+        <div class="meta">${shortWhen(n.at)}${n.read ? '' : ` · <b>${t("جديد")}</b>`}</div>
+      </div>`).join('') : `<div class="empty">${t("مفيش ملاحظات.")}</div>`;
+    box.querySelectorAll('[data-note]').forEach((el) => {
+      el.onclick = async () => {
+        try { await api('/api/notes/read', { method: 'POST', body: { id: Number(el.dataset.note) } }); el.querySelector('.meta b')?.remove(); } catch (e) { /* ignore */ }
+      };
+    });
+  } catch (e) { box.innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
 }
 
 async function loadNotifications() {
+  await loadNotes();
   const data = await api('/api/notifications');
   $('#notifList').innerHTML = data.rows.length ? data.rows.map((n) => `
     <div class="row-item" style="align-items:flex-start">
@@ -458,6 +482,7 @@ function adminTabList() {
   if (can('admin.requests.review')) tabs.push(['requests', t("الطلبات")]);
   if (canAny(['admin.records.view_all', 'admin.overtime.approve'])) tabs.push(['records', t("السجلات")]);
   if (canAny(['admin.records.view_all', 'admin.location.manage'])) tabs.push(['location', t("الموقع")]);
+  if (canAny(['admin.employees.manage', 'admin.day.review'])) tabs.push(['notes', t("ملاحظات")]);
   if (can('admin.day.review')) tabs.push(['day', t("اليوم")]);
   if (can('admin.reports.view')) tabs.push(['reports', t("التقارير")]);
   if (can('admin.audit.view')) tabs.push(['audit', t("سجل التدقيق")]);
@@ -491,6 +516,7 @@ async function loadAdmin() {
   const body = $('#adminBody');
   if (state.adminTab === 'employees') return adminEmployees(body);
   if (state.adminTab === 'requests') return adminRequests(body);
+  if (state.adminTab === 'notes') return adminNotes(body);
   if (state.adminTab === 'day') return adminDay(body);
   if (state.adminTab === 'reports') return adminReport(body);
   if (state.adminTab === 'audit') return adminAudit(body);
@@ -1415,6 +1441,56 @@ function deviceBlock(user, all) {
       </div>
       ${rows}
     </div>`;
+}
+
+
+/* ---------------- ملاحظات وإعلانات ---------------- */
+async function adminNotes(body) {
+  const data = await api('/api/admin/notes').catch((err) => ({ error: err.message }));
+  if (data.error) { body.innerHTML = `<div class="empty">${esc(data.error)}</div>`; return; }
+  if (!body.isConnected) return;
+  body.innerHTML = `
+    <p class="geo-note" style="text-align:right;margin:0 0 10px">${t("اكتب ملاحظة لحساب معين، أو إعلان لكل الموظفين. بتوصل كإشعار جوه التطبيق وبتتسجل في سجل التدقيق.")}</p>
+    <form id="noteForm" class="form-grid">
+      <label class="field"><span>${t("لمين؟")}</span>
+        <select name="to_id">
+          <option value="">${t("كل الموظفين (إعلان)")}</option>
+          ${data.users.filter((u) => u.active).map((u) => `<option value="${u.id}">${esc(u.name)} · ${esc(u.role)}</option>`).join('')}
+        </select>
+      </label>
+      <label class="field"><span>${t("النص")}</span><textarea name="body" rows="3" maxlength="2000" required></textarea></label>
+      <button class="btn btn-primary" type="submit">${t("إرسال")}</button>
+    </form>
+    <div class="section-label">${t("آخر الملاحظات")}</div>
+    ${data.notes.map((n) => `
+      <div class="req-card">
+        <div class="head">
+          <span class="who">${esc(n.to_name || t("كل الموظفين"))}</span>
+          <span class="pill ${n.to_id ? '' : 'blue'}"><span class="dot"></span>${n.to_id ? t("خاصة") : t("إعلان")}</span>
+        </div>
+        <div class="reason">${esc(n.body)}</div>
+        <div class="meta">${esc(n.from)} · ${shortWhen(n.at)} · ${n.read ? t("اتقريت") : t("لسه متقراتش")}</div>
+        <div class="actions" style="margin-top:8px">
+          <button class="btn btn-ghost btn-sm" data-note-del="${n.id}">${t("حذف")}</button>
+        </div>
+      </div>`).join('') || `<div class="empty">${t("مفيش ملاحظات لسه.")}</div>`}`;
+
+  $('#noteForm').onsubmit = async (e) => {
+    e.preventDefault();
+    const f = e.target;
+    try {
+      await api('/api/admin/notes', { method: 'POST', body: { to_id: f.elements.to_id.value || null, body: f.elements.body.value } });
+      toast(t("تم الإرسال"));
+      adminNotes(body);
+    } catch (err) { toast(err.message, 'error'); }
+  };
+  body.querySelectorAll('[data-note-del]').forEach((b) => {
+    b.onclick = async () => {
+      if (!window.confirm(t("تحذف الرسالة دي؟"))) return;
+      try { await api(`/api/admin/notes/${b.dataset.noteDel}`, { method: 'DELETE' }); toast(t("تم الحذف")); adminNotes(body); }
+      catch (err) { toast(err.message, 'error'); }
+    };
+  });
 }
 
 /* ---------------- مراجعة اليوم ---------------- */
