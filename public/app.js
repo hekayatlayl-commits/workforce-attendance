@@ -943,7 +943,7 @@ async function adminLocation(body) {
       </div>
       <div style="display:flex;gap:8px;margin-top:10px;flex-wrap:wrap">
         ${last ? `<a class="btn btn-outline" style="flex:1;text-align:center;text-decoration:none" href="${last.map_url}" target="_blank" rel="noopener">${t("افتح على الخريطة")}</a>` : ''}
-        <button class="btn btn-outline" style="flex:1" data-trail="${r.attendance_id}">${t("سكة الحركة (")}${r.ping_count})</button>
+        <button class="btn btn-outline" style="flex:1" data-trail="${r.attendance_id}" data-user="${r.user_id}">${t("سكة الحركة (")}${r.ping_count})</button>
       </div>
       <div id="trail-${r.attendance_id}"></div>
     </div>`;
@@ -970,7 +970,11 @@ async function adminLocation(body) {
           <span style="font-size:12px">${p.distance_m == null ? '—' : t("{1} م", { p1: (p.distance_m) })}${p.in_range === 0 ? t(" · خارج") : ''}</span>
           <a href="${p.map_url}" target="_blank" rel="noopener" style="font-size:12px">${t("خريطة")}</a>
         </div>`).join('');
-        box.innerHTML = `<div style="margin-top:10px">${items}</div>`;
+        box.innerHTML = `<div id="trailMap-${id}" class="zone-map" style="margin-top:10px"></div><div style="margin-top:10px">${items}</div>`;
+        try {
+          const path = await api(`/api/admin/path?user_id=${btn.dataset.user}&date=${dayKeyToday()}`);
+          drawPathMap(`trailMap-${id}`, path);
+        } catch (e) { /* الخريطة اختيارية */ }
       } catch (err) {
         box.innerHTML = `<div class="empty">${esc(err.message)}</div>`;
       }
@@ -1184,6 +1188,26 @@ function bindWorkAreaForm(root, areas) {
   };
 }
 
+
+
+/* ---------------- رسم مسار الموظف على الخريطة ---------------- */
+function drawPathMap(elId, path) {
+  const el = document.getElementById(elId);
+  if (!el || !window.L || !path.points || !path.points.length) {
+    if (el) el.innerHTML = `<div class="empty">${t("مفيش نقاط موقع للرسم.")}</div>`;
+    return;
+  }
+  const pts = path.points.map((p) => [p.lat, p.lng]);
+  const map = L.map(elId, { attributionControl: false }).setView(pts[pts.length - 1], 16);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(map);
+  (path.zones || []).forEach((z) => L.circle([z.lat, z.lng], { radius: z.radius_m, color: '#0f766e', fillOpacity: 0.1 }).addTo(map));
+  L.polyline(pts, { color: '#1d4ed8', weight: 3, opacity: 0.85 }).addTo(map);
+  L.circleMarker(pts[0], { radius: 6, color: '#0f766e', fillColor: '#0f766e', fillOpacity: 1 }).addTo(map).bindTooltip(t("البداية"));
+  L.circleMarker(pts[pts.length - 1], { radius: 6, color: '#dc2626', fillColor: '#dc2626', fillOpacity: 1 }).addTo(map)
+    .bindTooltip(`${t("آخر موقع")} · ${path.points[path.points.length - 1].time}`);
+  map.fitBounds(pts.length > 1 ? pts : [pts[0], pts[0]], { padding: [20, 20] });
+  setTimeout(() => map.invalidateSize(), 200);
+}
 
 /* ---------------- أماكن العمل على الخريطة ---------------- */
 let zoneMap = null;

@@ -1436,6 +1436,31 @@ app.delete('/api/admin/work-areas/:userId', perms.requirePerm('admin.location.ma
   res.json({ ok: true });
 });
 
+// ---------- مسار الموظف في يوم ----------
+app.get('/api/admin/path', perms.requirePerm('admin.records.view_all'), async (req, res) => {
+  const userId = Number(req.query.user_id);
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.date || '')) ? String(req.query.date) : t.dayKey();
+  if (!Number.isFinite(userId) || userId <= 0) return res.status(400).json({ error: 'اختار الموظف.' });
+  const user = await db.prepare('SELECT id, name, username FROM users WHERE id = ?').get(userId);
+  if (!user) return res.status(404).json({ error: 'الموظف مش موجود.' });
+  const rec = await db.prepare('SELECT * FROM attendance WHERE user_id = ? AND work_date = ?').get(userId, date);
+  const rows = rec ? await db.prepare(`SELECT lat, lng, accuracy, distance_m, in_range, recorded_at FROM location_pings
+    WHERE attendance_id = ? ORDER BY recorded_at`).all(rec.id) : [];
+  const zones = await allZones();
+  res.json({
+    user, date,
+    check_in: rec ? recordView(rec).check_in : null,
+    check_out: rec ? recordView(rec).check_out : null,
+    zones,
+    points: rows.map((r) => ({
+      lat: Number(r.lat), lng: Number(r.lng), at: r.recorded_at,
+      time: t.timeHM(new Date(r.recorded_at)),
+      distance_m: r.distance_m == null ? null : Number(r.distance_m),
+      in_range: r.in_range === null ? null : !!r.in_range,
+    })),
+  });
+});
+
 // ---------- أماكن العمل المسموحة (أكتر من موقع) ----------
 app.get('/api/admin/zones', perms.requireAnyPerm(['admin.location.manage', 'admin.branches.manage']), async (req, res) => {
   res.json({ zones: await allZones(), default_area: await siteArea() });

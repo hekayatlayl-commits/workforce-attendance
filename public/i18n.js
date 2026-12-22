@@ -3,6 +3,9 @@
    المفتاح في القاموس هو النص العربي، والقيمة هي الترجمة الإنجليزية. */
 /* قاموس الترجمة: المفتاح هو النص العربي، والقيمة هي الترجمة الإنجليزية */
 const EN = {
+ "مفيش نقاط موقع للرسم.": "No location points to draw.",
+ "البداية": "Start",
+ "آخر موقع": "Last position",
  "أماكن العمل المسموحة": "Allowed work locations",
  "مكان": "Location",
  "دوس على الخريطة أو اسحب الدبوس لتحديد المكان، وحدد النطاق (٢٠–١٢٠ متر). التسجيل بيترفض لو الموظف بره كل الأماكن دي.": "Tap the map or drag the pin to set the place, and pick the radius (20–120 m). Check-in is rejected when the employee is outside every location.",
