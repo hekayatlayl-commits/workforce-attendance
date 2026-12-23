@@ -721,7 +721,7 @@ async function adminEmployees(body) {
           <div class="emp-top">
             <div class="avatar">${esc(u.name.trim().charAt(0))}</div>
             <div class="grow">
-              <div class="t1">${esc(u.name)} ${onlineBadge(u.today_status === 'open')} ${u.trial_mode ? `<span class="pill amber"><span class="dot"></span>${t("وضع التجربة")}</span>` : ''} ${u.active ? '' : t("<span class=\"pill red\"><span class=\"dot\"></span>موقوف</span>")}</div>
+              <div class="t1">${esc(u.name)} ${onlineBadge(u.today_status === 'open')} ${u.is_test ? `<span class="pill grey"><span class="dot"></span>${t("حساب تجربة")}</span>` : ''} ${u.trial_mode ? `<span class="pill amber"><span class="dot"></span>${t("وضع التجربة")}</span>` : ''} ${u.active ? '' : t("<span class=\"pill red\"><span class=\"dot\"></span>موقوف</span>")}</div>
               <div class="t2">${esc(u.employee_code || '—')} · ${esc(u.job_title || '—')} · ${esc(u.username)}</div>
               <div class="t2">${u.schedule ? `${t("المواعيد:")} ${esc(fmt12(u.schedule.start))} – ${esc(fmt12(u.schedule.end))} · ${u.schedule.custom ? t("مواعيد خاصة") : t("المواعيد الافتراضية")}` : '—'}</div>
             </div>
@@ -734,6 +734,7 @@ async function adminEmployees(body) {
             </select>
             <button class="btn btn-ghost btn-sm" data-toggle="${u.id}" data-active="${u.active ? 1 : 0}">${u.active ? t("إيقاف") : t("تفعيل")}</button>
             <button class="btn btn-ghost btn-sm" data-sched-toggle="${u.id}">${t("المواعيد")}</button>
+            <button class="btn btn-ghost btn-sm" data-test-toggle="${u.id}" data-on="${u.is_test ? 1 : 0}">${u.is_test ? t("حساب عادي") : t("حساب تجربة")}</button>
             <button class="btn btn-ghost btn-sm" data-reset="${u.id}">${t("كلمة المرور")}</button>
             <button class="btn btn-ghost btn-sm" data-del="${u.id}">${t("حذف")}</button>
           </div>
@@ -755,6 +756,17 @@ async function adminEmployees(body) {
       adminEmployees(body);
     } catch (err) { toast(err.message, 'error'); }
   };
+
+  body.querySelectorAll('[data-test-toggle]').forEach((b) => {
+    b.onclick = async () => {
+      const on = b.dataset.on !== '1';
+      try {
+        await api(`/api/admin/users/${b.dataset.testToggle}/test-account`, { method: 'POST', body: { is_test: on } });
+        toast(on ? t("اتعلّم كحساب تجربة — مستبعد من التقارير") : t("رجع حساب عادي — بيتحسب في التقارير"));
+        adminEmployees(body);
+      } catch (err) { toast(err.message, 'error'); }
+    };
+  });
 
   body.querySelectorAll('[data-sched-toggle]').forEach((b) => {
     b.onclick = async () => {

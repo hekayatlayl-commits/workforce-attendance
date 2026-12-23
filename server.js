@@ -629,6 +629,7 @@ app.get('/api/admin/employees', perms.requireAnyPerm(['admin.employees.manage', 
         ...(await publicUser(u)),
         created_at: u.created_at,
         today_status: rec && rec.check_in_at ? (rec.check_out_at ? 'present' : 'open') : 'absent',
+        is_test: !!u.is_test,
         trial_mode: await perms.has(u.id, 'attendance.anywhere'),
         schedule: schedule.get(u.id),
         month_summary: await monthSummary(u.id, t.monthKey()),
@@ -861,7 +862,7 @@ app.post('/api/admin/requests/correction/:id', perms.requirePerm('admin.requests
 
 app.get('/api/admin/summary', perms.requirePerm('admin.records.view_all'), async (req, res) => {
   const month = /^\d{4}-\d{2}$/.test(String(req.query.month || '')) ? req.query.month : t.monthKey();
-  const employees = await db.prepare("SELECT id, name, employee_code FROM users WHERE role = 'employee' AND active = 1").all();
+  const employees = await db.prepare("SELECT id, name, employee_code FROM users WHERE role = 'employee' AND active = 1 AND is_test = 0").all();
   const withSummaries = await Promise.all(employees.map(async (e) => ({ ...e, summary: await monthSummary(e.id, month) })));
   res.json({ month, rows: withSummaries });
 });
@@ -873,6 +874,23 @@ app.get('/api/admin/permissions', perms.requirePerm('admin.permissions.manage'),
     catalog: perms.CATALOG,
     users: await Promise.all(users.map(async (u) => ({ ...u, permissions: await perms.listFor(u.id) }))),
   });
+});
+
+// تعليم حساب كـ«حساب تجربة»: بيفضل موجود وبيشتغل عادي، بس بيتستبعد من التقارير والإحصائيات والغياب والتنبيهات
+app.post('/api/admin/users/:id/test-account', perms.requirePerm('admin.employees.manage'), async (req, res) => {
+  const id = Number(req.params.id);
+  const u = await db.prepare('SELECT id, name, is_primary FROM users WHERE id = ?').get(id);
+  if (!u) return res.status(404).json({ error: 'الحساب مش موجود.' });
+  if (u.is_primary && req.body?.is_test) return res.status(400).json({ error: 'الحساب الأساسي مش ممكن يكون حساب تجربة.' });
+  const flag = req.body?.is_test ? 1 : 0;
+  await db.prepare('UPDATE users SET is_test = ? WHERE id = ?').run(flag, id);
+  await audit.record(req, {
+    action: 'user.test_account', targetType: 'user', targetId: id, targetName: u.name,
+    summaryAr: flag ? `علّم «${u.name}» كحساب تجربة (مستبعد من التقارير والإحصائيات)` : `رجّع «${u.name}» حساب عادي (بيتحسب في التقارير)`,
+    summaryEn: flag ? `Marked "${u.name}" as a test account (excluded from reports and stats)` : `Turned "${u.name}" back into a normal account (counted in reports)`,
+    details: { is_test: !!flag },
+  });
+  res.json({ ok: true, is_test: !!flag });
 });
 
 app.post('/api/admin/permissions', perms.requirePerm('admin.permissions.manage'), async (req, res) => {
@@ -986,7 +1004,7 @@ async function runAttendanceAlerts() {
   const nowHM = t.timeHM();
   const managers = await managerIds();
   if (!managers.length) return 0;
-  const staff = await db.prepare("SELECT id, name FROM users WHERE active = 1 AND role <> 'admin'").all();
+  const staff = await db.prepare("SELECT id, name FROM users WHERE active = 1 AND role <> 'admin' AND is_test = 0").all();
   let sent = 0;
   for (const e of staff) {
     const onLeave = await db.prepare(`SELECT 1 AS ok FROM leave_requests
@@ -1173,7 +1191,7 @@ app.get('/api/admin/report', perms.requirePerm('admin.reports.view'), async (req
   if (!Number.isFinite(userId) || userId <= 0) return res.status(400).json({ error: 'اختار الموظف.' });
   const report = await buildReport(userId, month);
   if (!report) return res.status(404).json({ error: 'الموظف مش موجود.' });
-  const employees = await db.prepare('SELECT id, name, employee_code, active FROM users ORDER BY name').all();
+  const employees = await db.prepare('SELECT id, name, employee_code, active, is_test FROM users WHERE is_test = 0 ORDER BY name').all();
   res.json({ ...report, employees });
 });
 
@@ -1317,7 +1335,7 @@ async function checkOfflineShifts() {
   const cutoff = new Date(Date.now() - STALE_PING_SECONDS * 1000).toISOString();
   const rows = await db.prepare(`SELECT a.id, a.user_id, a.check_in_at, a.last_ping_at, u.name
     FROM attendance a JOIN users u ON u.id = a.user_id
-    WHERE a.work_date = ? AND a.check_in_at IS NOT NULL AND a.check_out_at IS NULL
+    WHERE a.work_date = ? AND a.check_in_at IS NOT NULL AND a.check_out_at IS NULL AND u.is_test = 0
       AND a.offline_alerted_at IS NULL
       AND (a.last_ping_at < ? OR (a.last_ping_at IS NULL AND a.check_in_at < ?))`).all(t.dayKey(), cutoff, cutoff);
   if (!rows.length) return;
@@ -1825,7 +1843,7 @@ async function buildDay(date) {
   // الغياب: موظف شغال، يوم عمل، ومفيش سجل ولا إجازة معتمدة (وبعد وقت التنبيه لو النهاردة)
   const cfg = await alertSettings();
   const presentIds = new Set(rows.map((r) => r.user_id));
-  const staff = await db.prepare("SELECT id, name FROM users WHERE active = 1 AND role <> 'admin'").all();
+  const staff = await db.prepare("SELECT id, name FROM users WHERE active = 1 AND role <> 'admin' AND is_test = 0").all();
   const dayDone = date < today || (date === today && t.timeHM() >= cfg.no_checkin_time);
   if (dayDone) {
     for (const u of staff) {

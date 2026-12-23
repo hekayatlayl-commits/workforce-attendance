@@ -220,6 +220,8 @@ CREATE TABLE IF NOT EXISTS user_schedules (
   updated_by INTEGER
 );
 
+ALTER TABLE users ADD COLUMN IF NOT EXISTS is_test INTEGER NOT NULL DEFAULT 0;
+
 ALTER TABLE attendance ADD COLUMN IF NOT EXISTS geofence_out_since TEXT;
 ALTER TABLE attendance ADD COLUMN IF NOT EXISTS geofence_out_count INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE attendance ADD COLUMN IF NOT EXISTS geofence_alerted_at TEXT;
